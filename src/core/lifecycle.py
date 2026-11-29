@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Optional
+
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QGuiApplication, QWindow
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
+
+from src.core.config import AppConfig
+from src.core.logging import get_logger, setup_logging
+from src.core.state import AppState
+from src.platform.perf_monitor import PerformanceMonitor
+from src.scene.controller import SceneController
+from src.scene.models import create_default_demo_scene
+from src.windowing.display_manager import DisplayManager
+from src.windowing.overlay_manager import OverlayManager
+
+
+def _graphics_api_name(api: QSGRendererInterface.GraphicsApi) -> str:
+    mapping = {
+        QSGRendererInterface.GraphicsApi.Direct3D11: "Direct3D 11",
+        QSGRendererInterface.GraphicsApi.Direct3D12: "Direct3D 12",
+        QSGRendererInterface.GraphicsApi.Vulkan: "Vulkan",
+        QSGRendererInterface.GraphicsApi.OpenGL: "OpenGL",
+        QSGRendererInterface.GraphicsApi.Metal: "Metal",
+        QSGRendererInterface.GraphicsApi.Software: "Software",
+    }
+    return mapping.get(api, str(api))
+
+
+class ApplicationLifecycle:
+    """Coordinates startup, subsystem wiring, runtime events, and clean shutdown."""
+
+    def __init__(self, config: Optional[AppConfig] = None) -> None:
+        self._config = config or AppConfig()
+        self._logger = setup_logging(self._config.log_level)
+        self._app: Optional[QGuiApplication] = None
+        self._engine: Optional[QQmlApplicationEngine] = None
+
+    def run(self) -> int:
+        self._logger.info("Starting %s", self._config.app_name)
+        self._app = QGuiApplication(sys.argv)
+        self._app.setApplicationName(self._config.app_name)
+        self._app.aboutToQuit.connect(self._on_about_to_quit)
+
+        state = AppState(default_mode=self._config.default_mode)
+        state.set_overlay_visible(self._config.overlay_visible_on_start)
+
+        display_manager = DisplayManager(self._app, self._config, state)
+        overlay_manager = OverlayManager(state)
+
+        p_w, p_h, off_x, off_y = display_manager.primary_offset_in_virtual()
+        scene = create_default_demo_scene(
+            screen_width=p_w,
+            screen_height=p_h,
+            offset_x=off_x,
+            offset_y=off_y,
+        )
+        scene_controller = SceneController(scene, state, overlay_manager)
+
+        self._engine = QQmlApplicationEngine()
+        ctx = self._engine.rootContext()
+        ctx.setContextProperty("appState", state)
+        ctx.setContextProperty("overlayManager", overlay_manager)
+        ctx.setContextProperty("displayManager", display_manager)
+        ctx.setContextProperty("sceneController", scene_controller)
+
+        qml_dir = Path(__file__).resolve().parent.parent / "qml"
+        self._engine.load(QUrl.fromLocalFile(str(qml_dir / "OverlayWindow.qml")))
+        self._engine.load(QUrl.fromLocalFile(str(qml_dir / "ComposerWindow.qml")))
+
+        if len(self._engine.rootObjects()) < 2:
+            self._logger.error("Failed to load QML root windows")
+            return 1
+
+        overlay_window = self._engine.rootObjects()[0]
+        composer_window = self._engine.rootObjects()[1]
+
+        perf_monitor = PerformanceMonitor(
+            lambda fps, frame_ms, hit_ms: state.set_perf_summary(
+                f"{fps:.1f} FPS ({frame_ms:.1f} ms) · Hit: {hit_ms:.2f} ms"
+            ),
+            parent=state,
+        )
+        scene_controller.attach_perf_monitor(perf_monitor)
+
+        if isinstance(overlay_window, QQuickWindow):
+            def _on_sg_init() -> None:
+                api = overlay_window.rendererInterface().graphicsApi()
+                api_name = _graphics_api_name(api)
+                state.set_graphics_backend(api_name)
+                self._logger.info("Qt Quick RHI backend initialized: %s", api_name)
+
+            overlay_window.sceneGraphInitialized.connect(_on_sg_init)
+            overlay_window.frameSwapped.connect(perf_monitor.on_frame_swapped)
+
+        if isinstance(overlay_window, QWindow) and isinstance(composer_window, QWindow):
+            display_manager.layoutUpdated.connect(lambda *_: overlay_manager.ensure_z_order())
+            display_manager.bind_windows(overlay_window, composer_window)
+            overlay_manager.bind_windows(overlay_window, composer_window)
+
+        self._logger.info("Application ready; entering event loop")
+        return self._app.exec()
+
+    def _on_about_to_quit(self) -> None:
+        self._logger.info("Shutting down %s cleanly", self._config.app_name)
