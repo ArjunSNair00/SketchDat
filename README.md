@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./pics/icon.png" alt="Sketchdat Icon" width="72" />
+  <img src="./pics/icon.png" alt="SketchDat Icon" width="72" />
 </p>
 
-<h1 align="center">Sketchdat</h1>
+<h1 align="center">SketchDat</h1>
 
 <p align="center">
   <strong>A lightweight, GPU-accelerated transparent desktop overlay for drawing, diagramming, annotating, and organizing ideas directly over any Windows application.</strong>
@@ -23,9 +23,9 @@
 </p>
 
 <p align="center">
-  <img src="./pics/screenshot.png" alt="Sketchdat running as a transparent overlay" width="800" />
+  <img src="./pics/screenshot.png" alt="SketchDat running as a transparent overlay" width="800" />
   <br />
-  <em>Sketchdat running as a transparent overlay</em>
+  <em>SketchDat running as a transparent overlay</em>
 </p>
 
 ---
