@@ -197,6 +197,24 @@ Window {
 
 
                     ActionIconButton {
+                        visible: appState.isAnimating
+                        iconSvg: composerWindow.actionSvg('<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>')
+                        tipText: "Skip Running Animations"
+                        bgNormal: "#0369A1"
+                        bgHover: "#0284C7"
+                        onClicked: sceneController.skipAnimations()
+                    }
+
+                    ActionIconButton {
+                        iconSvg: appState.soundEnabled
+                            ? composerWindow.actionSvg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>')
+                            : composerWindow.actionSvg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>')
+                        tipText: appState.soundEnabled ? "Mute Sound Effects" : "Enable Sound Effects"
+                        bgNormal: appState.soundEnabled ? "#1E293B" : "#334155"
+                        onClicked: sceneController.setSoundEnabled(!appState.soundEnabled)
+                    }
+
+                    ActionIconButton {
                         id: shortcutsBtn
                         iconSvg: composerWindow.actionSvg('<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>')
                         tipText: "Keyboard & Mouse Shortcuts"

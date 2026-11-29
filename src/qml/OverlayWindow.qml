@@ -398,6 +398,7 @@ Window {
         anchors.fill: parent
         z: 500
         property var connectorList: sceneController.connectors
+        property var connAnimProgress: ({})
 
         Component.onCompleted: requestPaint()
 
@@ -409,6 +410,15 @@ Window {
             }
             function onConnectorsLiveUpdated(list) {
                 connectorsCanvas.connectorList = list
+                connectorsCanvas.requestPaint()
+            }
+            function onConnectorAnimationUpdated(progMap) {
+                var copy = Object.assign({}, connectorsCanvas.connAnimProgress)
+                for (var k in progMap) {
+                    if (progMap[k] >= 0.999) delete copy[k]
+                    else copy[k] = progMap[k]
+                }
+                connectorsCanvas.connAnimProgress = copy
                 connectorsCanvas.requestPaint()
             }
         }
@@ -424,9 +434,12 @@ Window {
                 if (!connData.visible) continue
                 var pts = connData.points
                 if (!pts || pts.length < 2) continue
+                var animP = connectorsCanvas.connAnimProgress[connData.id]
+                if (animP === undefined) animP = 1.0
+                if (animP <= 0.01) continue
 
                 ctx.save()
-                ctx.globalAlpha = connData.opacity
+                ctx.globalAlpha = connData.opacity * Math.min(1.0, animP * 1.25)
                 ctx.beginPath()
                 ctx.lineCap = "round"
                 ctx.lineJoin = "round"
@@ -438,20 +451,34 @@ Window {
                 ctx.moveTo(pts[0][0], pts[0][1])
 
                 if (connData.style === "curved" && pts.length === 4) {
-                    ctx.bezierCurveTo(
-                        pts[1][0], pts[1][1],
-                        pts[2][0], pts[2][1],
-                        pts[3][0], pts[3][1]
-                    )
+                    if (animP >= 0.999) {
+                        ctx.bezierCurveTo(pts[1][0], pts[1][1], pts[2][0], pts[2][1], pts[3][0], pts[3][1])
+                    } else {
+                        var segs = 16
+                        var maxSeg = Math.max(1, Math.round(segs * animP))
+                        for (var si = 1; si <= maxSeg; si++) {
+                            var t = si / segs
+                            var u = 1.0 - t
+                            var bx = u*u*u*pts[0][0] + 3*u*u*t*pts[1][0] + 3*u*t*t*pts[2][0] + t*t*t*pts[3][0]
+                            var by = u*u*u*pts[0][1] + 3*u*u*t*pts[1][1] + 3*u*t*t*pts[2][1] + t*t*t*pts[3][1]
+                            ctx.lineTo(bx, by)
+                        }
+                    }
                 } else {
                     for (var i = 1; i < pts.length; i++) {
-                        ctx.lineTo(pts[i][0], pts[i][1])
+                        if (animP >= 0.999) {
+                            ctx.lineTo(pts[i][0], pts[i][1])
+                        } else {
+                            var px = pts[i-1][0] + (pts[i][0] - pts[i-1][0]) * animP
+                            var py = pts[i-1][1] + (pts[i][1] - pts[i-1][1]) * animP
+                            ctx.lineTo(px, py)
+                        }
                     }
                 }
                 ctx.stroke()
                 ctx.restore()
 
-                if (connData.arrowhead && connData.arrowPoints && connData.arrowPoints.length === 3) {
+                if (animP > 0.85 && connData.arrowhead && connData.arrowPoints && connData.arrowPoints.length === 3) {
                     var ap = connData.arrowPoints
                     ctx.save()
                     ctx.globalAlpha = connData.opacity
@@ -504,16 +531,24 @@ Window {
             property real nodeY2: modelData.y2
             property real nodeRotation: modelData.rotation
             property var nodePoints: modelData.points
+            property real animProgress: 1.0
+            property real animOpacityMul: 1.0
+            property real animDx: 0.0
+            property real animDy: 0.0
+            property real animScale: 1.0
+            property real animRotation: 0.0
+            property string animType: ""
 
-            x: nodeX
-            y: nodeY
+            x: nodeX + animDx
+            y: nodeY + animDy
             width: Math.max(1, nodeWidth)
             height: Math.max(1, nodeHeight)
             z: modelData.zIndex
             visible: modelData.visible
-            opacity: modelData.opacity
+            opacity: modelData.opacity * animOpacityMul
+            scale: animScale
             transformOrigin: Item.Center
-            rotation: (modelData.kind === "line" || modelData.kind === "arrow") ? 0 : nodeRotation
+            rotation: ((modelData.kind === "line" || modelData.kind === "arrow") ? 0 : nodeRotation) + animRotation
 
             onModelDataChanged: {
                 nodeX = modelData.x
@@ -550,6 +585,18 @@ Window {
                         arrowHeadCanvas.requestPaint()
                     }
                 }
+                function onNodeAnimationUpdated(nodeId, prog, opMul, dx, dy, sc, rotDeg, atype) {
+                    if (nodeId !== nodeWrapper.modelData.id) return
+                    nodeWrapper.animProgress = prog
+                    nodeWrapper.animOpacityMul = opMul
+                    nodeWrapper.animDx = dx
+                    nodeWrapper.animDy = dy
+                    nodeWrapper.animScale = sc
+                    nodeWrapper.animRotation = rotDeg
+                    nodeWrapper.animType = atype
+                    if (nodeWrapper.modelData.kind === "freehand") freehandCanvas.requestPaint()
+                    if (nodeWrapper.modelData.kind === "arrow") arrowHeadCanvas.requestPaint()
+                }
             }
 
             Rectangle {
@@ -579,7 +626,7 @@ Window {
                         radiusX: Math.max(1.0, (nodeWrapper.nodeWidth - modelData.strokeWidth) / 2.0)
                         radiusY: Math.max(1.0, (nodeWrapper.nodeHeight - modelData.strokeWidth) / 2.0)
                         startAngle: 0
-                        sweepAngle: 360
+                        sweepAngle: 360.0 * nodeWrapper.animProgress
                     }
                 }
             }
@@ -587,7 +634,7 @@ Window {
             Text {
                 anchors.fill: parent
                 visible: modelData.kind === "text"
-                text: modelData.text
+                text: nodeWrapper.animProgress >= 0.999 ? modelData.text : modelData.text.slice(0, Math.max(0, Math.ceil(modelData.text.length * nodeWrapper.animProgress)))
                 color: modelData.textColor
                 font.pixelSize: modelData.fontSize
                 verticalAlignment: Text.AlignVCenter
@@ -599,14 +646,23 @@ Window {
                 wrapMode: Text.WordWrap
             }
 
-            Image {
-                anchors.fill: parent
+            Item {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                width: parent.width * nodeWrapper.animProgress
+                clip: true
                 visible: modelData.kind === "svg" && modelData.svgSource !== ""
-                source: modelData.svgSource
-                sourceSize.width: Math.max(1, Math.round(nodeWrapper.nodeWidth))
-                sourceSize.height: Math.max(1, Math.round(nodeWrapper.nodeHeight))
-                fillMode: Image.PreserveAspectFit
-                smooth: true
+
+                Image {
+                    width: nodeWrapper.width
+                    height: nodeWrapper.height
+                    source: modelData.svgSource
+                    sourceSize.width: Math.max(1, Math.round(nodeWrapper.nodeWidth))
+                    sourceSize.height: Math.max(1, Math.round(nodeWrapper.nodeHeight))
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
             }
 
             Shape {
@@ -623,8 +679,8 @@ Window {
                     startX: 0
                     startY: 0
                     PathLine {
-                        x: nodeWrapper.nodeX2 - nodeWrapper.nodeX
-                        y: nodeWrapper.nodeY2 - nodeWrapper.nodeY
+                        x: (nodeWrapper.nodeX2 - nodeWrapper.nodeX) * nodeWrapper.animProgress
+                        y: (nodeWrapper.nodeY2 - nodeWrapper.nodeY) * nodeWrapper.animProgress
                     }
                 }
             }
@@ -635,7 +691,7 @@ Window {
                 y: (nodeWrapper.nodeY2 - nodeWrapper.nodeY) - 20
                 width: 40
                 height: 40
-                visible: modelData.kind === "arrow"
+                visible: modelData.kind === "arrow" && nodeWrapper.animProgress > 0.85
                 Component.onCompleted: {
                     if (modelData.kind === "arrow") requestPaint()
                 }
@@ -695,13 +751,14 @@ Window {
                     ctx.lineJoin = "round"
                     ctx.lineWidth = strokeWidth
                     ctx.strokeStyle = strokeColor
+                    var maxPts = nodeWrapper.animProgress >= 0.999 ? pts.length : Math.max(2, Math.round(pts.length * nodeWrapper.animProgress))
                     ctx.moveTo(pts[0][0] - ox, pts[0][1] - oy)
-                    for (var i = 1; i < pts.length - 1; i++) {
+                    for (var i = 1; i < maxPts - 1; i++) {
                         var midX = (pts[i][0] + pts[i + 1][0]) / 2.0 - ox
                         var midY = (pts[i][1] + pts[i + 1][1]) / 2.0 - oy
                         ctx.quadraticCurveTo(pts[i][0] - ox, pts[i][1] - oy, midX, midY)
                     }
-                    var last = pts[pts.length - 1]
+                    var last = pts[maxPts - 1]
                     ctx.lineTo(last[0] - ox, last[1] - oy)
                     ctx.stroke()
                 }

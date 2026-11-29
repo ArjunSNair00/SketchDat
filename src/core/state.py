@@ -24,6 +24,8 @@ class AppState(QObject):
     perfSummaryChanged = Signal()
     monitorSummaryChanged = Signal()
     clarificationChanged = Signal()
+    animationStateChanged = Signal()
+    soundSettingsChanged = Signal()
 
     def __init__(self, default_mode: str = "passthrough", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -56,6 +58,10 @@ class AppState(QObject):
         self._monitor_summary = "1 display"
         self._clarification_prompt = ""
         self._clarification_options: list[str] = []
+        self._animations_enabled = True
+        self._active_animation_count = 0
+        self._sound_enabled = True
+        self._sound_volume = 0.45
 
     @Property(str, notify=interactionModeChanged)
     def interactionMode(self) -> str:
@@ -169,6 +175,26 @@ class AppState(QObject):
     def clarificationOptions(self) -> list[str]:
         return list(self._clarification_options)
 
+    @Property(bool, notify=animationStateChanged)
+    def animationsEnabled(self) -> bool:
+        return self._animations_enabled
+
+    @Property(int, notify=animationStateChanged)
+    def activeAnimationCount(self) -> int:
+        return self._active_animation_count
+
+    @Property(bool, notify=animationStateChanged)
+    def isAnimating(self) -> bool:
+        return self._active_animation_count > 0
+
+    @Property(bool, notify=soundSettingsChanged)
+    def soundEnabled(self) -> bool:
+        return self._sound_enabled
+
+    @Property(float, notify=soundSettingsChanged)
+    def soundVolume(self) -> float:
+        return self._sound_volume
+
     def set_interaction_mode(self, mode: str) -> None:
         if mode != self._interaction_mode:
             self._interaction_mode = mode
@@ -275,3 +301,25 @@ class AppState(QObject):
             self._clarification_prompt = ""
             self._clarification_options = []
             self.clarificationChanged.emit()
+
+    def set_animations_enabled(self, enabled: bool) -> None:
+        if bool(enabled) != self._animations_enabled:
+            self._animations_enabled = bool(enabled)
+            self.animationStateChanged.emit()
+
+    def set_active_animation_count(self, count: int) -> None:
+        c = max(0, int(count))
+        if c != self._active_animation_count:
+            self._active_animation_count = c
+            self.animationStateChanged.emit()
+
+    def set_sound_enabled(self, enabled: bool) -> None:
+        if bool(enabled) != self._sound_enabled:
+            self._sound_enabled = bool(enabled)
+            self.soundSettingsChanged.emit()
+
+    def set_sound_volume(self, volume: float) -> None:
+        v = max(0.0, min(1.0, float(volume)))
+        if abs(v - self._sound_volume) > 1e-4:
+            self._sound_volume = v
+            self.soundSettingsChanged.emit()

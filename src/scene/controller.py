@@ -6,12 +6,15 @@ import time
 from typing import Any, Optional
 from urllib.parse import quote
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 import re
 from src.commands.context import ContextManager
 from src.commands.executor import CommandExecutor
+from src.animation.manager import AnimationManager
+from src.animation.models import AnimationFrameState, AnimationSpec
+from src.audio.sound_fx import SoundEffectsManager
 from src.commands.interpreter import CompositeInterpreter
 from src.core.logging import get_logger
 from src.core.state import AppState
@@ -98,6 +101,8 @@ class SceneController(QObject):
     connectorsChanged = Signal()
     connectorsLiveUpdated = Signal("QVariantList")
     nodeGeometryChanged = Signal(str, float, float, float, float, float, float, float, "QVariantList")
+    nodeAnimationUpdated = Signal(str, float, float, float, float, float, float, str)
+    connectorAnimationUpdated = Signal("QVariantMap")
 
     def __init__(
         self,
@@ -115,6 +120,17 @@ class SceneController(QObject):
         self._context = ContextManager()
         self._interpreter = CompositeInterpreter()
         self._executor = CommandExecutor()
+        self._sound_fx = SoundEffectsManager(
+            enabled=state.soundEnabled,
+            volume=state.soundVolume,
+        )
+        self._anim_manager = AnimationManager(
+            on_started=self._on_anim_started,
+        )
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick_animations)
+        self._last_anim_tick_ns: int = 0
         self._ism = InteractionStateMachine(initial_tool=state.activeTool)
         self._resolved: dict[str, ResolvedBounds] = resolve_scene_layout(self._doc)
 
@@ -145,6 +161,88 @@ class SceneController(QObject):
 
     def attach_perf_monitor(self, monitor: PerformanceMonitor) -> None:
         self._perf_monitor = monitor
+
+    def _on_anim_started(self, spec: AnimationSpec) -> None:
+        if spec.sound_cue:
+            self._sound_fx.trigger(spec.sound_cue)
+
+    def _emit_animation_frames(self, frames: list[AnimationFrameState]) -> None:
+        conn_updates: dict[str, float] = {}
+        for f in frames:
+            if f.target_kind == "connector":
+                conn_updates[f.target_id] = 1.0 if not f.active else f.progress
+            else:
+                self.nodeAnimationUpdated.emit(
+                    f.target_id,
+                    1.0 if not f.active else f.progress,
+                    1.0 if not f.active else f.opacity_mul,
+                    0.0 if not f.active else f.dx,
+                    0.0 if not f.active else f.dy,
+                    1.0 if not f.active else f.scale,
+                    0.0 if not f.active else f.rotation_deg,
+                    f.animation_type,
+                )
+        if conn_updates:
+            self.connectorAnimationUpdated.emit(conn_updates)
+
+    def _tick_animations(self) -> None:
+        now_ns = time.perf_counter_ns()
+        if self._last_anim_tick_ns == 0:
+            dt_ms = 16.0
+        else:
+            dt_ms = max(1.0, min(50.0, (now_ns - self._last_anim_tick_ns) / 1_000_000.0))
+        self._last_anim_tick_ns = now_ns
+
+        changed = self._anim_manager.step(dt_ms)
+        if changed:
+            self._emit_animation_frames(changed)
+        self._state.set_active_animation_count(self._anim_manager.active_count)
+        if not self._anim_manager.is_running:
+            self._anim_timer.stop()
+            self._last_anim_tick_ns = 0
+
+    def _start_animation_loop(self) -> None:
+        self._state.set_active_animation_count(self._anim_manager.active_count)
+        if self._anim_manager.is_running and not self._anim_timer.isActive():
+            self._last_anim_tick_ns = time.perf_counter_ns()
+            self._anim_timer.start()
+
+    @Slot()
+    def skipAnimations(self) -> None:
+        flushed = self._anim_manager.skip_all()
+        self._anim_timer.stop()
+        self._last_anim_tick_ns = 0
+        if flushed:
+            self._emit_animation_frames(flushed)
+        self._state.set_active_animation_count(0)
+        self._state.set_status_message("Animations skipped.")
+
+    @Slot()
+    def cancelAnimations(self) -> None:
+        cancelled = self._anim_manager.cancel_all()
+        self._anim_timer.stop()
+        self._last_anim_tick_ns = 0
+        if cancelled:
+            self._emit_animation_frames(cancelled)
+        self._state.set_active_animation_count(0)
+
+    @Slot(bool)
+    def setAnimationsEnabled(self, enabled: bool) -> None:
+        self._state.set_animations_enabled(enabled)
+        if not enabled:
+            self.skipAnimations()
+        self._state.set_status_message(f"Animations {'enabled' if enabled else 'disabled'}.")
+
+    @Slot(bool)
+    def setSoundEnabled(self, enabled: bool) -> None:
+        self._sound_fx.enabled = enabled
+        self._state.set_sound_enabled(enabled)
+        self._state.set_status_message(f"Sound effects {'enabled' if enabled else 'muted'}.")
+
+    @Slot(float)
+    def setSoundVolume(self, volume: float) -> None:
+        self._sound_fx.volume = volume
+        self._state.set_sound_volume(self._sound_fx.volume)
 
     def _sync_selection_state(self) -> None:
         node_ids = [nid for nid in self._doc.selected_node_ids if nid in self._doc.nodes]
@@ -448,6 +546,10 @@ class SceneController(QObject):
             self._perf_monitor.record_interaction_ms(elapsed_ms)
 
         if hit is not None:
+            cancelled_f = self._anim_manager.cancel_target(hit.id)
+            if cancelled_f is not None:
+                self._emit_animation_frames([cancelled_f])
+                self._state.set_active_animation_count(self._anim_manager.active_count)
             current_ids = list(self._doc.selected_node_ids)
             if ctrl_pressed:
                 if hit.id in current_ids:
@@ -799,7 +901,9 @@ class SceneController(QObject):
     def undo(self) -> None:
         if not self._history.can_undo:
             return
+        self.cancelAnimations()
         self._ism.cancel_gesture()
+        self._sound_fx.trigger('undo')
         restored, label = self._history.undo()
         self._doc = restored
         self._refresh_all()
@@ -809,6 +913,7 @@ class SceneController(QObject):
     def redo(self) -> None:
         if not self._history.can_redo:
             return
+        self.cancelAnimations()
         self._ism.cancel_gesture()
         restored, label = self._history.redo()
         self._doc = restored
@@ -1443,6 +1548,10 @@ class SceneController(QObject):
             conn_ids = [self._doc.selected_connector_id]
         if not node_ids and not conn_ids:
             return
+        for nid in node_ids:
+            self._anim_manager.cancel_target(nid)
+        for cid in conn_ids:
+            self._anim_manager.cancel_target(cid)
 
         before = self._history.snapshot(self._doc)
         deleted_count = 0
@@ -1492,6 +1601,7 @@ class SceneController(QObject):
             self._state.clear_clarification()
             ts = res.tool_switch
             if ts == "clear_all":
+                self.cancelAnimations()
                 self.clearAll()
             elif ts == "clear":
                 self.clearSelection()
@@ -1499,6 +1609,18 @@ class SceneController(QObject):
                 self.undo()
             elif ts == "redo":
                 self.redo()
+            elif ts == "sound_on":
+                self.setSoundEnabled(True)
+            elif ts == "sound_off":
+                self.setSoundEnabled(False)
+            elif ts == "animations_on":
+                self.setAnimationsEnabled(True)
+            elif ts == "animations_off":
+                self.setAnimationsEnabled(False)
+            elif ts == "skip_animation":
+                self.skipAnimations()
+            elif ts == "cancel_animation":
+                self.cancelAnimations()
             elif ts in {"hide", "show", "toggle"}:
                 self._overlay_manager.toggleOverlayVisibility()
             else:
@@ -1513,9 +1635,28 @@ class SceneController(QObject):
         self._state.clear_clarification()
         if res.success:
             self._refresh_all()
+            if self._state.animationsEnabled and (res.created_node_ids or res.created_connector_ids):
+                seq = self._anim_manager.build_sequence_for_creation(
+                    res.created_node_ids,
+                    res.created_connector_ids,
+                    self._doc,
+                )
+                if seq.steps:
+                    self._anim_manager.enqueue_sequence(seq)
+                    initial_frames = [
+                        self._anim_manager.get_frame_state(tid)
+                        for tid in (res.created_node_ids + res.created_connector_ids)
+                    ]
+                    self._emit_animation_frames([f for f in initial_frames if f is not None])
+                    self._start_animation_loop()
+                else:
+                    self._sound_fx.trigger("command_ok")
+            else:
+                self._sound_fx.trigger("command_ok")
             self._state.set_status_message(res.message)
             self._overlay_manager.ensure_z_order()
         else:
+            self._sound_fx.trigger("error")
             self._state.set_status_message(res.message)
 
     @Slot(str)
@@ -1542,4 +1683,6 @@ class SceneController(QObject):
     @Slot()
     def quitApp(self) -> None:
         logger.info("Quit requested from composer")
+        self.cancelAnimations()
+        self._sound_fx.shutdown()
         QGuiApplication.quit()

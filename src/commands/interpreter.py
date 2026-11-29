@@ -193,6 +193,15 @@ class DeterministicInterpreter(CommandInterpreter):
         "arrow": "arrow",
         "dotted": "dotted",
         "dashed": "dotted",
+        "sound on": "sound_on",
+        "unmute": "sound_on",
+        "sound off": "sound_off",
+        "mute": "sound_off",
+        "animations on": "animations_on",
+        "animations off": "animations_off",
+        "skip": "skip_animation",
+        "skip animation": "skip_animation",
+        "cancel animation": "cancel_animation",
     }
 
     def interpret(self, text: str, context_summary: dict[str, Any]) -> IntentBatch:
