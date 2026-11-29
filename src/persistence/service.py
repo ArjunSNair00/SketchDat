@@ -7,6 +7,7 @@ import tempfile
 from typing import Optional
 
 from src.core.logging import get_logger
+from src.core.paths import get_user_data_dir
 from src.persistence.schema import (
     MAX_PROJECT_FILE_BYTES,
     PROJECT_FORMAT_VERSION,
@@ -32,7 +33,7 @@ class PersistenceService:
         self._app_data_dir = (
             app_data_dir
             if app_data_dir is not None
-            else Path.home() / ".desktop_overlay_drawing_assistant"
+            else get_user_data_dir()
         )
         self._max_recent = max_recent
 

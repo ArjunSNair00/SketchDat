@@ -84,10 +84,19 @@ def sanitize_scene_for_persistence(doc: SceneDocument) -> SceneDocument:
     return model_from_dict(SceneDocument, data)
 
 
+def scene_dict_without_selection(doc: SceneDocument) -> dict[str, Any]:
+    """Single-pass dict export with transient selection fields stripped."""
+    data = model_to_dict(doc)
+    data["selected_node_id"] = None
+    data["selected_node_ids"] = []
+    data["selected_connector_id"] = None
+    data["selected_connector_ids"] = []
+    return data
+
+
 def compute_scene_content_hash(doc: SceneDocument) -> str:
     """Deterministic hash of authoritative scene content (ignoring transient selection)."""
-    clean = sanitize_scene_for_persistence(doc)
-    raw = json.dumps(model_to_dict(clean), sort_keys=True, separators=(",", ":"))
+    raw = json.dumps(scene_dict_without_selection(doc), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -207,16 +216,21 @@ def migrate_project_payload(data: Any) -> dict[str, Any]:
     return data
 
 
+def project_dict_for_persistence(project: ProjectFile) -> dict[str, Any]:
+    """Single-pass ProjectFile dict export with transient selection stripped."""
+    payload = model_to_dict(project)
+    payload["format_version"] = PROJECT_FORMAT_VERSION
+    scene = payload.get("scene")
+    if isinstance(scene, dict):
+        scene["selected_node_id"] = None
+        scene["selected_node_ids"] = []
+        scene["selected_connector_id"] = None
+        scene["selected_connector_ids"] = []
+    return payload
+
+
 def serialize_project(project: ProjectFile, indent: int = 2) -> str:
-    clean_scene = sanitize_scene_for_persistence(project.scene)
-    clean_proj = ProjectFile(
-        format_version=PROJECT_FORMAT_VERSION,
-        metadata=project.metadata,
-        settings=project.settings,
-        scene=clean_scene,
-        extra_fields=project.extra_fields,
-    )
-    return json.dumps(model_to_dict(clean_proj), indent=indent, sort_keys=True)
+    return json.dumps(project_dict_for_persistence(project), indent=indent, sort_keys=True)
 
 
 def deserialize_project(raw_json: str) -> ProjectFile:

@@ -9,13 +9,16 @@ import queue
 import tempfile
 import threading
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from src.core.logging import get_logger
+from src.core.paths import get_user_data_dir
+import hashlib
 from src.persistence.schema import (
     ProjectFile,
     compute_scene_content_hash,
     deserialize_project,
+    project_dict_for_persistence,
     serialize_project,
     utc_now_iso,
 )
@@ -43,14 +46,14 @@ class AutosaveService:
         self._autosave_dir = (
             autosave_dir
             if autosave_dir is not None
-            else Path.home() / ".desktop_overlay_drawing_assistant" / "autosave"
+            else get_user_data_dir() / "autosave"
         )
         self._interval_sec = max(1.0, float(interval_sec))
         self._state_lock = threading.Lock()
         self._last_saved_hash: Optional[str] = None
         self._latest_seq: int = 0
         self._last_error: Optional[str] = None
-        self._queue: queue.Queue[tuple[int, ProjectFile, Optional[Path], str]] = queue.Queue(maxsize=4)
+        self._queue: queue.Queue[tuple[int, dict[str, Any], Optional[Path], str]] = queue.Queue(maxsize=4)
         self._stop_event = threading.Event()
         self._worker = threading.Thread(target=self._run_worker, name="doda-autosave", daemon=True)
         self._worker.start()
@@ -86,7 +89,10 @@ class AutosaveService:
         """Queue a non-blocking autosave only when dirty and content changed since last autosave."""
         if not is_dirty:
             return False
-        content_hash = compute_scene_content_hash(project.scene)
+        # Single-pass dict snapshot + hash on caller thread (avoids double Pydantic re-validation)
+        snapshot_dict = project_dict_for_persistence(project)
+        scene_raw = json.dumps(snapshot_dict["scene"], sort_keys=True, separators=(",", ":"))
+        content_hash = hashlib.sha256(scene_raw.encode("utf-8")).hexdigest()
 
         with self._state_lock:
             if content_hash == self._last_saved_hash:
@@ -96,8 +102,7 @@ class AutosaveService:
             prev_hash = self._last_saved_hash
             self._last_saved_hash = content_hash
 
-        # Snapshot on caller thread so background serialization never races scene mutations
-        snapshot_proj = deserialize_project(serialize_project(project))
+        snapshot_proj = snapshot_dict
         try:
             self._queue.put_nowait((seq, snapshot_proj, primary_path, content_hash))
             return True
@@ -133,7 +138,7 @@ class AutosaveService:
     def _write_recovery_snapshot(
         self,
         seq: int,
-        project: ProjectFile,
+        project: ProjectFile | dict[str, Any],
         primary_path: Optional[Path],
         content_hash: str,
     ) -> Optional[Path]:
@@ -146,10 +151,15 @@ class AutosaveService:
         rec_path = self._recovery_file_for(primary_path)
         meta_path = self._meta_file_for(rec_path)
 
-        payload = serialize_project(project)
+        if isinstance(project, dict):
+            payload = json.dumps(project, indent=2, sort_keys=True)
+            title = str(project.get("metadata", {}).get("title") or "Untitled Project")
+        else:
+            payload = serialize_project(project)
+            title = project.metadata.title
         meta = {
             "primary_path": str(Path(primary_path).resolve()) if primary_path else None,
-            "title": project.metadata.title,
+            "title": title,
             "saved_at": utc_now_iso(),
             "saved_epoch": time.time(),
             "content_hash": content_hash,

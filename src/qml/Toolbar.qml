@@ -29,32 +29,35 @@ Rectangle {
             property bool isToggled: false
             property bool isActive: isToggled || (toolId !== "" && appState.activeTool === toolId)
 
-            implicitWidth: 30
-            implicitHeight: 30
-            Layout.preferredWidth: 30
-            Layout.preferredHeight: 30
+            implicitWidth: 28
+            implicitHeight: 28
+            Layout.preferredWidth: 28
+            Layout.preferredHeight: 28
             flat: true
             hoverEnabled: true
+            scale: pressed ? 0.93 : 1.0
 
             ToolTip.visible: hovered && tipText !== ""
-            ToolTip.delay: 200
+            ToolTip.delay: 250
             ToolTip.text: tipText
 
             background: Rectangle {
                 radius: 7
-                color: parent.isActive ? parent.activeColor : (parent.hovered ? "#283548" : "transparent")
-                border.color: parent.isActive ? "#60A5FA" : "transparent"
-                border.width: parent.isActive ? 1 : 0
+                color: parent.isActive
+                    ? parent.activeColor
+                    : (parent.pressed ? "#334155" : (parent.hovered ? "#243044" : "transparent"))
+                border.color: parent.isActive ? "#60A5FA" : (parent.hovered ? "#3B4A63" : "transparent")
+                border.width: 1
             }
             contentItem: Item {
                 Image {
                     anchors.centerIn: parent
-                    width: 16
-                    height: 16
+                    width: 15
+                    height: 15
                     source: parent.parent.iconSvg
                     sourceSize.width: 18
                     sourceSize.height: 18
-                    opacity: parent.parent.isActive || parent.parent.hovered ? 1.0 : 0.78
+                    opacity: !parent.parent.enabled ? 0.32 : (parent.parent.isActive || parent.parent.hovered ? 1.0 : 0.82)
                 }
             }
         }
@@ -125,6 +128,8 @@ Rectangle {
             onClicked: overlayManager.selectTool("freehand")
         }
 
+
+        Rectangle { width: 1; height: 18; color: "#2B374B"; Layout.leftMargin: 2; Layout.rightMargin: 2 }
 
         SvgToolButton {
             isToggled: appState.selectConnectorsInMarquee

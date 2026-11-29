@@ -7,7 +7,7 @@ Window {
     id: composerWindow
     objectName: "composerWindow"
     visible: true
-    width: 1060
+    width: 1160
     property int extraBannerCount: (appState.clarificationPrompt !== "" ? 1 : 0) + (appState.recoveryAvailable ? 1 : 0) + (appState.unsavedPrompt !== "" ? 1 : 0)
     property int _prevExtraBanners: 0
     height: 112 + extraBannerCount * 38
@@ -25,7 +25,7 @@ Window {
         close.accepted = false
         sceneController.requestQuit()
     }
-    minimumWidth: 680
+    minimumWidth: 760
     minimumHeight: 96
     maximumWidth: 1600
     maximumHeight: 320
@@ -145,73 +145,91 @@ Window {
 
                     Toolbar {}
 
-                    TextField {
-                        id: commandInput
-                        Layout.fillWidth: true
-                        implicitHeight: 34
-                        placeholderText: "Type a command (e.g. 'draw a blue rectangle', 'move it right', 'undo')..."
-                        placeholderTextColor: "#64748B"
-                        color: "#F8FAFC"
-                        font.pixelSize: 12
-                        selectByMouse: true
-
-                        background: Rectangle {
-                            radius: 8
-                            color: "#161E2E"
-                            border.color: commandInput.activeFocus ? "#38BDF8" : "#2B374B"
-                            border.width: 1
-                        }
-
-                        onAccepted: {
-                            sceneController.submitComposerText(text)
-                            text = ""
-                        }
-                    }
-
                     component ActionIconButton: Button {
                         property string iconSvg: ""
                         property string tipText: ""
                         property string bgNormal: "#1E293B"
                         property string bgHover: "#334155"
 
-                        implicitWidth: 32
-                        implicitHeight: 34
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 34
+                        implicitWidth: 28
+                        implicitHeight: 32
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 32
                         flat: true
                         hoverEnabled: true
+                        scale: pressed && enabled ? 0.93 : 1.0
 
                         ToolTip.visible: hovered && tipText !== ""
-                        ToolTip.delay: 200
+                        ToolTip.delay: 250
                         ToolTip.text: tipText
 
                         background: Rectangle {
-                            radius: 8
-                            color: parent.enabled ? (parent.hovered ? parent.bgHover : parent.bgNormal) : "#141C2B"
-                            border.color: "#2B374B"
+                            radius: 7
+                            color: !parent.enabled
+                                ? "#141C2B"
+                                : (parent.pressed ? "#1E293B" : (parent.hovered ? parent.bgHover : parent.bgNormal))
+                            border.color: parent.hovered && parent.enabled ? "#475569" : "#2B374B"
                             border.width: 1
                         }
                         contentItem: Item {
                             Image {
                                 anchors.centerIn: parent
-                                width: 15
-                                height: 15
+                                width: 14
+                                height: 14
                                 source: parent.parent.iconSvg
                                 sourceSize.width: 16
                                 sourceSize.height: 16
-                                opacity: parent.parent.enabled ? 1.0 : 0.3
+                                opacity: parent.parent.enabled ? 1.0 : 0.28
                             }
                         }
                     }
 
-                    ActionIconButton {
-                        iconSvg: composerWindow.actionSvg('<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>')
-                        tipText: "Send Command"
-                        bgNormal: "#0284C7"
-                        bgHover: "#0369A1"
-                        onClicked: {
-                            sceneController.submitComposerText(commandInput.text)
-                            commandInput.text = ""
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 240
+                        implicitHeight: 34
+                        radius: 8
+                        color: "#161E2E"
+                        border.color: commandInput.activeFocus ? "#38BDF8" : "#2B374B"
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 3
+                            spacing: 4
+
+                            TextField {
+                                id: commandInput
+                                Layout.fillWidth: true
+                                implicitHeight: 30
+                                placeholderText: "Command (e.g. 'draw a blue box', 'move it right', 'undo')..."
+                                placeholderTextColor: "#64748B"
+                                color: "#F8FAFC"
+                                font.pixelSize: 12
+                                selectByMouse: true
+                                background: Item {}
+
+                                onAccepted: {
+                                    sceneController.submitComposerText(text)
+                                    text = ""
+                                }
+                            }
+
+                            ActionIconButton {
+                                implicitWidth: 28
+                                implicitHeight: 28
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                                iconSvg: composerWindow.actionSvg('<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>')
+                                tipText: "Submit Command (Enter)"
+                                bgNormal: "#0284C7"
+                                bgHover: "#0369A1"
+                                onClicked: {
+                                    sceneController.submitComposerText(commandInput.text)
+                                    commandInput.text = ""
+                                }
+                            }
                         }
                     }
 
@@ -262,6 +280,20 @@ Window {
                         tipText: appState.soundEnabled ? "Mute Sound Effects" : "Enable Sound Effects"
                         bgNormal: appState.soundEnabled ? "#1E293B" : "#334155"
                         onClicked: sceneController.setSoundEnabled(!appState.soundEnabled)
+                    }
+
+                    ActionIconButton {
+                        id: settingsBtn
+                        iconSvg: composerWindow.actionSvg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>')
+                        tipText: "Settings & Preferences"
+                        onClicked: {
+                            shortcutsWindow.visible = false
+                            var gp = settingsBtn.mapToGlobal(0, 0)
+                            settingsWindow.x = gp.x - settingsWindow.width + 28
+                            settingsWindow.y = Math.max(12, gp.y - settingsWindow.height - 12)
+                            settingsWindow.visible = !settingsWindow.visible
+                            if (settingsWindow.visible) settingsWindow.requestActivate()
+                        }
                     }
 
                     ActionIconButton {
@@ -452,6 +484,7 @@ Window {
                     }
 
                     Text {
+                        visible: appState.showDiagnostics
                         text: appState.perfSummary + " · " + appState.graphicsBackend
                         color: "#64748B"
                         font.pixelSize: 11
@@ -494,8 +527,8 @@ Window {
     // Floating Shortcuts Reference Window
     Window {
         id: shortcutsWindow
-        width: 420
-        height: 360
+        width: 440
+        height: 410
         visible: false
         color: "transparent"
         flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
@@ -555,7 +588,9 @@ Window {
                             ["Ctrl + E / Ctrl+Shift+E", "Connect last 2 shapes (Arrow / Line)"],
                             ["Ctrl + Y", "Arrange & snap to 40px grid"],
                             ["Ctrl + Z / Ctrl+Shift+Z", "Undo / Redo"],
-                            ["Del", "Delete selected shape / connector"]
+                            ["Del", "Delete selected shape / connector"],
+                            ["Ctrl + N / Ctrl + O", "New Project / Open Project"],
+                            ["Ctrl + S / Ctrl+Shift+S", "Save / Save Project As"]
                         ]
                         delegate: RowLayout {
                             required property var modelData
@@ -578,6 +613,214 @@ Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Lightweight Settings & Preferences Window
+    Window {
+        id: settingsWindow
+        width: 350
+        height: 320
+        visible: false
+        color: "transparent"
+        flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        onActiveChanged: if (!active) visible = false
+
+        property int activeTab: 0
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 12
+            color: "#F50B1220"
+            border.color: "#334155"
+            border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 8
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        text: "Preferences"
+                        color: "#F8FAFC"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        Layout.fillWidth: true
+                    }
+                    Button {
+                        text: "Reset"
+                        implicitHeight: 22
+                        flat: true
+                        onClicked: sceneController.resetPreferences()
+                        contentItem: Text { text: "Reset"; color: "#38BDF8"; font.pixelSize: 11 }
+                    }
+                    Button {
+                        text: "✕"
+                        implicitWidth: 22; implicitHeight: 22
+                        flat: true
+                        onClicked: settingsWindow.visible = false
+                        contentItem: Text { text: "✕"; color: "#94A3B8"; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: ["Drawing", "Animation", "Audio", "App"]
+                        delegate: Button {
+                            required property int index
+                            required property string modelData
+                            Layout.fillWidth: true
+                            implicitHeight: 26
+                            flat: true
+                            onClicked: settingsWindow.activeTab = index
+                            background: Rectangle {
+                                radius: 6
+                                color: settingsWindow.activeTab === index ? "#0284C7" : "#161E2E"
+                                border.color: "#2B374B"
+                            }
+                            contentItem: Text {
+                                text: modelData
+                                color: settingsWindow.activeTab === index ? "#F8FAFC" : "#94A3B8"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; height: 1; color: "#1E293B" }
+
+                // Tab 0: Drawing
+                ColumnLayout {
+                    visible: settingsWindow.activeTab === 0
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    CheckBox {
+                        text: "Randomize new shape colors"
+                        checked: appState.randomizeShapeColor
+                        onToggled: overlayManager.setRandomizeShapeColor(checked)
+                        contentItem: Text { text: parent.text; color: "#E2E8F0"; font.pixelSize: 11; leftPadding: parent.indicator.width + 6; verticalAlignment: Text.AlignVCenter }
+                    }
+                    CheckBox {
+                        text: "Enable canvas backdrop"
+                        checked: appState.backgroundEnabled
+                        onToggled: overlayManager.setBackgroundEnabled(checked)
+                        contentItem: Text { text: parent.text; color: "#E2E8F0"; font.pixelSize: 11; leftPadding: parent.indicator.width + 6; verticalAlignment: Text.AlignVCenter }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Stroke width"; color: "#CBD5E1"; font.pixelSize: 11; Layout.fillWidth: true }
+                        Slider {
+                            from: 1.0; to: 10.0; stepSize: 0.5
+                            value: appState.defaultStrokeWidth
+                            onMoved: sceneController.setDefaultStrokeWidth(value)
+                        }
+                        Text { text: appState.defaultStrokeWidth.toFixed(1) + "px"; color: "#38BDF8"; font.pixelSize: 11; Layout.preferredWidth: 38 }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Grid snap size"; color: "#CBD5E1"; font.pixelSize: 11; Layout.fillWidth: true }
+                        Slider {
+                            from: 10.0; to: 100.0; stepSize: 10.0
+                            value: appState.gridSize
+                            onMoved: sceneController.setGridSize(value)
+                        }
+                        Text { text: Math.round(appState.gridSize) + "px"; color: "#38BDF8"; font.pixelSize: 11; Layout.preferredWidth: 38 }
+                    }
+                }
+
+                // Tab 1: Animation
+                ColumnLayout {
+                    visible: settingsWindow.activeTab === 1
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    CheckBox {
+                        text: "Enable progressive animations"
+                        checked: appState.animationsEnabled
+                        onToggled: sceneController.setAnimationsEnabled(checked)
+                        contentItem: Text { text: parent.text; color: "#E2E8F0"; font.pixelSize: 11; leftPadding: parent.indicator.width + 6; verticalAlignment: Text.AlignVCenter }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Animation speed"; color: "#CBD5E1"; font.pixelSize: 11; Layout.fillWidth: true }
+                        Slider {
+                            from: 0.5; to: 2.5; stepSize: 0.25
+                            value: appState.animationSpeed
+                            onMoved: sceneController.setAnimationSpeed(value)
+                        }
+                        Text { text: appState.animationSpeed.toFixed(2) + "x"; color: "#38BDF8"; font.pixelSize: 11; Layout.preferredWidth: 38 }
+                    }
+                }
+
+                // Tab 2: Audio
+                ColumnLayout {
+                    visible: settingsWindow.activeTab === 2
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    CheckBox {
+                        text: "Enable sound effects"
+                        checked: appState.soundEnabled
+                        onToggled: sceneController.setSoundEnabled(checked)
+                        contentItem: Text { text: parent.text; color: "#E2E8F0"; font.pixelSize: 11; leftPadding: parent.indicator.width + 6; verticalAlignment: Text.AlignVCenter }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Volume"; color: "#CBD5E1"; font.pixelSize: 11; Layout.fillWidth: true }
+                        Slider {
+                            from: 0.0; to: 1.0; stepSize: 0.05
+                            value: appState.soundVolume
+                            onMoved: sceneController.setSoundVolume(value)
+                        }
+                        Text { text: Math.round(appState.soundVolume * 100) + "%"; color: "#38BDF8"; font.pixelSize: 11; Layout.preferredWidth: 38 }
+                    }
+                }
+
+                // Tab 3: Application
+                ColumnLayout {
+                    visible: settingsWindow.activeTab === 3
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    CheckBox {
+                        text: "Show technical diagnostics (FPS / GPU)"
+                        checked: appState.showDiagnostics
+                        onToggled: sceneController.setShowDiagnostics(checked)
+                        contentItem: Text { text: parent.text; color: "#E2E8F0"; font.pixelSize: 11; leftPadding: parent.indicator.width + 6; verticalAlignment: Text.AlignVCenter }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Autosave interval"; color: "#CBD5E1"; font.pixelSize: 11; Layout.fillWidth: true }
+                        Slider {
+                            from: 5.0; to: 120.0; stepSize: 5.0
+                            value: appState.autosaveIntervalSec
+                            onMoved: sceneController.setAutosaveInterval(value)
+                        }
+                        Text { text: Math.round(appState.autosaveIntervalSec) + "s"; color: "#38BDF8"; font.pixelSize: 11; Layout.preferredWidth: 38 }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Startup mode"; color: "#CBD5E1"; font.pixelSize: 11; Layout.fillWidth: true }
+                        Button {
+                            text: appState.startupMode === "passthrough" ? "Pass-Through" : "Select"
+                            implicitHeight: 24
+                            onClicked: sceneController.setStartupMode(appState.startupMode === "passthrough" ? "select" : "passthrough")
+                            background: Rectangle { radius: 6; color: "#1E293B"; border.color: "#38BDF8" }
+                            contentItem: Text { text: parent.text; color: "#F8FAFC"; font.pixelSize: 11; leftPadding: 8; rightPadding: 8; verticalAlignment: Text.AlignVCenter }
+                        }
+                    }
+                }
+
+                Item { Layout.fillHeight: true }
             }
         }
     }

@@ -29,6 +29,7 @@ class AppState(QObject):
     projectStateChanged = Signal()
     recoveryStateChanged = Signal()
     unsavedPromptChanged = Signal()
+    preferencesChanged = Signal()
 
     def __init__(self, default_mode: str = "passthrough", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -72,6 +73,13 @@ class AppState(QObject):
         self._recovery_prompt = ""
         self._unsaved_prompt = ""
         self._unsaved_pending_action = ""
+        self._default_fill_color = "transparent"
+        self._default_stroke_width = 3.0
+        self._grid_size = 40.0
+        self._animation_speed = 1.0
+        self._autosave_interval_sec = 15.0
+        self._startup_mode = default_mode
+        self._show_diagnostics = False
 
     @Property(str, notify=interactionModeChanged)
     def interactionMode(self) -> str:
@@ -237,6 +245,34 @@ class AppState(QObject):
     def unsavedPendingAction(self) -> str:
         return self._unsaved_pending_action
 
+    @Property(str, notify=preferencesChanged)
+    def defaultFillColor(self) -> str:
+        return self._default_fill_color
+
+    @Property(float, notify=preferencesChanged)
+    def defaultStrokeWidth(self) -> float:
+        return self._default_stroke_width
+
+    @Property(float, notify=preferencesChanged)
+    def gridSize(self) -> float:
+        return self._grid_size
+
+    @Property(float, notify=preferencesChanged)
+    def animationSpeed(self) -> float:
+        return self._animation_speed
+
+    @Property(float, notify=preferencesChanged)
+    def autosaveIntervalSec(self) -> float:
+        return self._autosave_interval_sec
+
+    @Property(str, notify=preferencesChanged)
+    def startupMode(self) -> str:
+        return self._startup_mode
+
+    @Property(bool, notify=preferencesChanged)
+    def showDiagnostics(self) -> bool:
+        return self._show_diagnostics
+
     def set_interaction_mode(self, mode: str) -> None:
         if mode != self._interaction_mode:
             self._interaction_mode = mode
@@ -389,3 +425,22 @@ class AppState(QObject):
             self._unsaved_prompt = prompt
             self._unsaved_pending_action = pending_action
             self.unsavedPromptChanged.emit()
+
+    def set_preferences(
+        self,
+        default_fill_color: str,
+        default_stroke_width: float,
+        grid_size: float,
+        animation_speed: float,
+        autosave_interval_sec: float,
+        startup_mode: str,
+        show_diagnostics: bool,
+    ) -> None:
+        self._default_fill_color = default_fill_color
+        self._default_stroke_width = float(default_stroke_width)
+        self._grid_size = float(grid_size)
+        self._animation_speed = float(animation_speed)
+        self._autosave_interval_sec = float(autosave_interval_sec)
+        self._startup_mode = startup_mode
+        self._show_diagnostics = bool(show_diagnostics)
+        self.preferencesChanged.emit()

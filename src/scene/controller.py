@@ -19,6 +19,7 @@ from src.audio.sound_fx import SoundEffectsManager
 from src.commands.interpreter import CompositeInterpreter
 from src.core.close_machine import CloseDecision, CloseStateMachine
 from src.core.logging import get_logger
+from src.core.preferences import AppPreferences, PreferencesStore
 from src.persistence.autosave import AutosaveService, RecoveryInfo
 from src.persistence.schema import (
     PersistenceError,
@@ -156,6 +157,9 @@ class SceneController(QObject):
         self._autosave_timer.setInterval(int(self._autosave.interval_sec * 1000))
         self._autosave_timer.timeout.connect(self._on_autosave_tick)
         self._autosave_timer.start()
+        self._prefs_store = PreferencesStore()
+        self._prefs = self._prefs_store.load()
+        self._apply_preferences_to_runtime(persist=False)
         self._sync_project_state()
         self._ism = InteractionStateMachine(initial_tool=state.activeTool)
         self._resolved: dict[str, ResolvedBounds] = resolve_scene_layout(self._doc)
@@ -219,7 +223,7 @@ class SceneController(QObject):
             dt_ms = max(1.0, min(50.0, (now_ns - self._last_anim_tick_ns) / 1_000_000.0))
         self._last_anim_tick_ns = now_ns
 
-        changed = self._anim_manager.step(dt_ms)
+        changed = self._anim_manager.step(dt_ms * self._state.animationSpeed)
         if changed:
             self._emit_animation_frames(changed)
         self._state.set_active_animation_count(self._anim_manager.active_count)
@@ -252,8 +256,75 @@ class SceneController(QObject):
             self._emit_animation_frames(cancelled)
         self._state.set_active_animation_count(0)
 
+
+    def _apply_preferences_to_runtime(self, persist: bool = True) -> None:
+        p = self._prefs
+        self._state.set_shape_color(p.default_stroke_color)
+        self._state.set_randomize_shape_color(p.randomize_shape_color)
+        self._state.set_animations_enabled(p.animations_enabled)
+        self._sound_fx.enabled = p.sound_enabled
+        self._sound_fx.volume = p.sound_volume
+        self._state.set_sound_enabled(p.sound_enabled)
+        self._state.set_sound_volume(p.sound_volume)
+        self._autosave_timer.setInterval(int(p.autosave_interval_sec * 1000))
+        self._state.set_preferences(
+            default_fill_color=p.default_fill_color,
+            default_stroke_width=p.default_stroke_width,
+            grid_size=p.grid_size,
+            animation_speed=p.animation_speed,
+            autosave_interval_sec=p.autosave_interval_sec,
+            startup_mode=p.startup_mode,
+            show_diagnostics=p.show_diagnostics,
+        )
+        if persist:
+            self._prefs_store.save(p)
+
+    @Slot(str)
+    def setDefaultFillColor(self, color: str) -> None:
+        self._prefs.default_fill_color = color.strip() or "transparent"
+        self._apply_preferences_to_runtime()
+
+    @Slot(float)
+    def setDefaultStrokeWidth(self, width: float) -> None:
+        self._prefs.default_stroke_width = max(0.5, min(20.0, float(width)))
+        self._apply_preferences_to_runtime()
+
+    @Slot(float)
+    def setGridSize(self, size: float) -> None:
+        self._prefs.grid_size = max(10.0, min(200.0, float(size)))
+        self._apply_preferences_to_runtime()
+
+    @Slot(float)
+    def setAnimationSpeed(self, speed: float) -> None:
+        self._prefs.animation_speed = max(0.25, min(3.0, float(speed)))
+        self._apply_preferences_to_runtime()
+
+    @Slot(float)
+    def setAutosaveInterval(self, seconds: float) -> None:
+        self._prefs.autosave_interval_sec = max(5.0, min(300.0, float(seconds)))
+        self._apply_preferences_to_runtime()
+
+    @Slot(str)
+    def setStartupMode(self, mode: str) -> None:
+        if mode in {"passthrough", "select"}:
+            self._prefs.startup_mode = mode
+            self._apply_preferences_to_runtime()
+
+    @Slot(bool)
+    def setShowDiagnostics(self, enabled: bool) -> None:
+        self._prefs.show_diagnostics = bool(enabled)
+        self._apply_preferences_to_runtime()
+
+    @Slot()
+    def resetPreferences(self) -> None:
+        self._prefs = AppPreferences()
+        self._apply_preferences_to_runtime()
+        self._state.set_status_message("Preferences reset to defaults.")
+
     @Slot(bool)
     def setAnimationsEnabled(self, enabled: bool) -> None:
+        self._prefs.animations_enabled = bool(enabled)
+        self._prefs_store.save(self._prefs)
         self._state.set_animations_enabled(enabled)
         if not enabled:
             self.skipAnimations()
@@ -261,6 +332,8 @@ class SceneController(QObject):
 
     @Slot(bool)
     def setSoundEnabled(self, enabled: bool) -> None:
+        self._prefs.sound_enabled = bool(enabled)
+        self._prefs_store.save(self._prefs)
         self._sound_fx.enabled = enabled
         self._state.set_sound_enabled(enabled)
         self._state.set_status_message(f"Sound effects {'enabled' if enabled else 'muted'}.")
@@ -268,6 +341,8 @@ class SceneController(QObject):
     @Slot(float)
     def setSoundVolume(self, volume: float) -> None:
         self._sound_fx.volume = volume
+        self._prefs.sound_volume = self._sound_fx.volume
+        self._prefs_store.save(self._prefs)
         self._state.set_sound_volume(self._sound_fx.volume)
 
     def _sync_selection_state(self) -> None:
@@ -1481,7 +1556,9 @@ class SceneController(QObject):
             self._state.set_status_message(f"Connected {len(created_ids)} {kind_label}(s).")
 
     @Slot()
-    def arrangeToGrid(self, grid_size: float = 40.0) -> None:
+    def arrangeToGrid(self, grid_size: Optional[float] = None) -> None:
+        if grid_size is None:
+            grid_size = self._state.gridSize
         """Snap root shapes & overlapping/container clusters to the nearest grid as coherent units."""
         roots = [n for n in self._doc.nodes.values() if not n.parent_id and n.visible and not n.locked]
         if not roots:

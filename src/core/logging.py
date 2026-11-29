@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import logging
+from logging.handlers import RotatingFileHandler
 import sys
+
+from src.core.paths import get_user_data_dir
 from typing import Optional
 
 
@@ -21,6 +24,19 @@ def setup_logging(level: str = "INFO") -> logging.Logger:
         )
         handler.setFormatter(formatter)
         root_logger.addHandler(handler)
+        try:
+            log_dir = get_user_data_dir() / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            f_handler = RotatingFileHandler(
+                str(log_dir / "doda.log"),
+                maxBytes=2 * 1024 * 1024,
+                backupCount=3,
+                encoding="utf-8",
+            )
+            f_handler.setFormatter(formatter)
+            root_logger.addHandler(f_handler)
+        except OSError:
+            pass
         root_logger.propagate = False
 
         def _handle_exception(exc_type, exc_value, exc_traceback) -> None:

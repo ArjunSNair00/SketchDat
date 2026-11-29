@@ -5,7 +5,7 @@ import sys
 from typing import Optional
 
 from PySide6.QtCore import QUrl
-from PySide6.QtGui import QGuiApplication, QWindow
+from PySide6.QtGui import QGuiApplication, QIcon, QWindow
 try:
     from PySide6.QtWidgets import QApplication
 except ImportError:
@@ -14,6 +14,8 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 
 from src.core.config import AppConfig
+from src.core.paths import APP_VERSION, get_assets_dir, get_qml_dir
+from src.core.preferences import PreferencesStore
 from src.core.logging import get_logger, setup_logging
 from src.core.state import AppState
 from src.platform.perf_monitor import PerformanceMonitor
@@ -49,9 +51,14 @@ class ApplicationLifecycle:
         self._app = QApplication(sys.argv)
         self._scene_controller: Optional[SceneController] = None
         self._app.setApplicationName(self._config.app_name)
+        self._app.setApplicationVersion(APP_VERSION)
+        icon_file = get_assets_dir() / "app_icon.ico"
+        if icon_file.exists():
+            self._app.setWindowIcon(QIcon(str(icon_file)))
         self._app.aboutToQuit.connect(self._on_about_to_quit)
 
-        state = AppState(default_mode=self._config.default_mode)
+        prefs = PreferencesStore().load()
+        state = AppState(default_mode=prefs.startup_mode or self._config.default_mode)
         state.set_overlay_visible(self._config.overlay_visible_on_start)
 
         display_manager = DisplayManager(self._app, self._config, state)
@@ -74,7 +81,7 @@ class ApplicationLifecycle:
         ctx.setContextProperty("displayManager", display_manager)
         ctx.setContextProperty("sceneController", scene_controller)
 
-        qml_dir = Path(__file__).resolve().parent.parent / "qml"
+        qml_dir = get_qml_dir()
         self._engine.load(QUrl.fromLocalFile(str(qml_dir / "OverlayWindow.qml")))
         self._engine.load(QUrl.fromLocalFile(str(qml_dir / "ComposerWindow.qml")))
 

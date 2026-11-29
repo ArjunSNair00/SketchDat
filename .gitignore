@@ -1,2 +1,11 @@
 .venv
 *.patch
+__pycache__/
+build/
+dist/
+*.doda.json
+*.log
+autosave/
+logs/
+preferences.json
+recent_projects.json

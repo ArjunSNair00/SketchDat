@@ -1,0 +1,84 @@
+# -*- mode: python ; coding: utf-8 -*-
+
+from pathlib import Path
+
+project_root = Path(SPECPATH).resolve().parent
+
+datas = [
+    (str(project_root / "src" / "qml" / "*.qml"), "src/qml"),
+    (str(project_root / "assets" / "app_icon.ico"), "assets"),
+    (str(project_root / "assets" / "app_icon.svg"), "assets"),
+    (str(project_root / "LICENSE"), "."),
+    (str(project_root / "THIRD_PARTY_LICENSES.md"), "."),
+]
+
+hiddenimports = [
+    "PySide6.QtCore",
+    "PySide6.QtGui",
+    "PySide6.QtWidgets",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.QtQuickControls2",
+    "PySide6.QtSvg",
+    "PySide6.QtNetwork",
+    "pydantic",
+]
+
+excludes = [
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets",
+    "PySide6.Qt3DCore",
+    "PySide6.Qt3DRender",
+    "PySide6.Qt3DInput",
+    "PySide6.QtSql",
+    "PySide6.QtTest",
+    "PySide6.QtPdf",
+    "PySide6.QtPdfWidgets",
+    "PySide6.QtCharts",
+    "PySide6.QtDataVisualization",
+    "tkinter",
+]
+
+a = Analysis(
+    [str(project_root / "main.py")],
+    pathex=[str(project_root)],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="DesktopOverlayDrawingAssistant",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    disable_windowed_traceback=False,
+    icon=str(project_root / "assets" / "app_icon.ico"),
+    version=str(project_root / "packaging" / "version_info.txt"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="DesktopOverlayDrawingAssistant",
+)
