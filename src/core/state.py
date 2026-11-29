@@ -23,6 +23,7 @@ class AppState(QObject):
     graphicsBackendChanged = Signal()
     perfSummaryChanged = Signal()
     monitorSummaryChanged = Signal()
+    clarificationChanged = Signal()
 
     def __init__(self, default_mode: str = "passthrough", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -53,6 +54,8 @@ class AppState(QObject):
         self._graphics_backend = "Detecting..."
         self._perf_summary = "0.0 FPS · 0.0 ms"
         self._monitor_summary = "1 display"
+        self._clarification_prompt = ""
+        self._clarification_options: list[str] = []
 
     @Property(str, notify=interactionModeChanged)
     def interactionMode(self) -> str:
@@ -158,6 +161,14 @@ class AppState(QObject):
     def monitorSummary(self) -> str:
         return self._monitor_summary
 
+    @Property(str, notify=clarificationChanged)
+    def clarificationPrompt(self) -> str:
+        return self._clarification_prompt
+
+    @Property("QVariantList", notify=clarificationChanged)
+    def clarificationOptions(self) -> list[str]:
+        return list(self._clarification_options)
+
     def set_interaction_mode(self, mode: str) -> None:
         if mode != self._interaction_mode:
             self._interaction_mode = mode
@@ -253,3 +264,14 @@ class AppState(QObject):
         if summary != self._monitor_summary:
             self._monitor_summary = summary
             self.monitorSummaryChanged.emit()
+
+    def set_clarification(self, prompt: str, options: list[str]) -> None:
+        self._clarification_prompt = prompt
+        self._clarification_options = list(options)
+        self.clarificationChanged.emit()
+
+    def clear_clarification(self) -> None:
+        if self._clarification_prompt or self._clarification_options:
+            self._clarification_prompt = ""
+            self._clarification_options = []
+            self.clarificationChanged.emit()

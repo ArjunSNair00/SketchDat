@@ -8,7 +8,7 @@ Window {
     objectName: "composerWindow"
     visible: true
     width: 1060
-    height: 112
+    height: appState.clarificationPrompt !== "" ? 152 : 112
     minimumWidth: 680
     minimumHeight: 96
     maximumWidth: 1600
@@ -99,7 +99,7 @@ Window {
                         id: commandInput
                         Layout.fillWidth: true
                         implicitHeight: 34
-                        placeholderText: "Type 'select', 'rect', 'ellipse', 'line', 'arrow', 'dotted', 'draw', 'undo'..."
+                        placeholderText: "Type a command (e.g. 'draw a blue rectangle', 'move it right', 'undo')..."
                         placeholderTextColor: "#64748B"
                         color: "#F8FAFC"
                         font.pixelSize: 12
@@ -215,6 +215,67 @@ Window {
                         bgNormal: "#7F1D1D"
                         bgHover: "#991B1B"
                         onClicked: sceneController.quitApp()
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    visible: appState.clarificationPrompt !== ""
+
+                    Text {
+                        text: appState.clarificationPrompt
+                        color: "#FACC15"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 340
+                    }
+
+                    Repeater {
+                        model: appState.clarificationOptions
+                        delegate: Button {
+                            implicitHeight: 24
+                            implicitWidth: Math.min(200, optText.implicitWidth + 18)
+                            flat: true
+                            hoverEnabled: true
+                            onClicked: sceneController.resolveClarification(modelData)
+                            background: Rectangle {
+                                radius: 12
+                                color: parent.hovered ? "#0284C7" : "#1E293B"
+                                border.color: "#38BDF8"
+                                border.width: 1
+                            }
+                            contentItem: Text {
+                                id: optText
+                                text: modelData
+                                color: "#F8FAFC"
+                                font.pixelSize: 10
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Button {
+                        implicitWidth: 22
+                        implicitHeight: 22
+                        flat: true
+                        onClicked: sceneController.dismissClarification()
+                        background: Rectangle {
+                            radius: 11
+                            color: parent.hovered ? "#334155" : "transparent"
+                        }
+                        contentItem: Text {
+                            text: "✕"
+                            color: "#94A3B8"
+                            font.pixelSize: 11
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                 }
 

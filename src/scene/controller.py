@@ -9,6 +9,10 @@ from urllib.parse import quote
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+import re
+from src.commands.context import ContextManager
+from src.commands.executor import CommandExecutor
+from src.commands.interpreter import CompositeInterpreter
 from src.core.logging import get_logger
 from src.core.state import AppState
 from src.platform.perf_monitor import PerformanceMonitor
@@ -108,6 +112,9 @@ class SceneController(QObject):
         self._overlay_manager = overlay_manager
         self._perf_monitor: Optional[PerformanceMonitor] = None
         self._history = HistoryManager()
+        self._context = ContextManager()
+        self._interpreter = CompositeInterpreter()
+        self._executor = CommandExecutor()
         self._ism = InteractionStateMachine(initial_tool=state.activeTool)
         self._resolved: dict[str, ResolvedBounds] = resolve_scene_layout(self._doc)
 
@@ -149,6 +156,9 @@ class SceneController(QObject):
 
         self._doc.set_selection(node_ids, keep_connectors=True)
         self._doc.set_connector_selections(conn_ids)
+
+        if node_ids:
+            self._context.record_referenced(node_ids)
 
         total = len(node_ids) + len(conn_ids)
         if total == 0:
@@ -1465,37 +1475,69 @@ class SceneController(QObject):
         if not cleaned:
             return
 
-        lowered = cleaned.lower()
-        if lowered in {"clear all", "clearall", "reset"}:
-            self.clearAll()
-        elif lowered in {"clear", "deselect", "none"}:
-            self.clearSelection()
-        elif lowered in {"delete", "remove"}:
-            self.deleteSelected()
-        elif lowered == "undo":
-            self.undo()
-        elif lowered == "redo":
-            self.redo()
-        elif lowered in {"pass", "passthrough", "pass-through"}:
-            self._overlay_manager.selectTool("passthrough")
-        elif lowered in {"draw", "freehand", "pen"}:
-            self._overlay_manager.selectTool("freehand")
-        elif lowered in {"rect", "rectangle", "box"}:
-            self._overlay_manager.selectTool("rectangle")
-        elif lowered in {"ellipse", "circle"}:
-            self._overlay_manager.selectTool("ellipse")
-        elif lowered == "line":
-            self._overlay_manager.selectTool("line")
-        elif lowered == "arrow":
-            self._overlay_manager.selectTool("arrow")
-        elif lowered in {"dotted", "dashed"}:
-            self._overlay_manager.selectTool("dotted")
-        elif lowered in {"select", "selection"}:
-            self._overlay_manager.selectTool("select")
-        elif lowered in {"hide", "show", "toggle"}:
-            self._overlay_manager.toggleOverlayVisibility()
+        batch = self._interpreter.interpret(cleaned, self._context.summary(self._doc))
+        res = self._executor.execute_batch(
+            batch=batch,
+            doc=self._doc,
+            history=self._history,
+            context=self._context,
+            overlay_width=self._overlay_width,
+            overlay_height=self._overlay_height,
+            default_color=_pick_color(self._state),
+        )
+        if res.doc is not None:
+            self._doc = res.doc
+
+        if res.tool_switch:
+            self._state.clear_clarification()
+            ts = res.tool_switch
+            if ts == "clear_all":
+                self.clearAll()
+            elif ts == "clear":
+                self.clearSelection()
+            elif ts == "undo":
+                self.undo()
+            elif ts == "redo":
+                self.redo()
+            elif ts in {"hide", "show", "toggle"}:
+                self._overlay_manager.toggleOverlayVisibility()
+            else:
+                self._overlay_manager.selectTool(ts)
+            return
+
+        if res.needs_clarification:
+            self._state.set_clarification(res.clarification_prompt, res.clarification_options)
+            self._state.set_status_message(res.clarification_prompt)
+            return
+
+        self._state.clear_clarification()
+        if res.success:
+            self._refresh_all()
+            self._state.set_status_message(res.message)
+            self._overlay_manager.ensure_z_order()
         else:
-            self._state.set_status_message(f'Composer received: "{cleaned}"')
+            self._state.set_status_message(res.message)
+
+    @Slot(str)
+    def resolveClarification(self, option: str) -> None:
+        m = re.search(r"\(([^)]+)\)\s*$", option.strip())
+        nid = m.group(1) if m else option.strip()
+        if nid in self._doc.nodes:
+            self._doc.set_selection([nid])
+            self._context.record_referenced([nid])
+            self._sync_selection_state()
+            self.nodesChanged.emit()
+        pending = self._context.pending_command_text
+        self._context.pending_command_text = None
+        self._state.clear_clarification()
+        if pending:
+            self.submitComposerText(pending)
+
+    @Slot()
+    def dismissClarification(self) -> None:
+        self._context.pending_command_text = None
+        self._state.clear_clarification()
+        self._state.set_status_message("Clarification dismissed.")
 
     @Slot()
     def quitApp(self) -> None:
