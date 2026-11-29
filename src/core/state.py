@@ -26,6 +26,9 @@ class AppState(QObject):
     clarificationChanged = Signal()
     animationStateChanged = Signal()
     soundSettingsChanged = Signal()
+    projectStateChanged = Signal()
+    recoveryStateChanged = Signal()
+    unsavedPromptChanged = Signal()
 
     def __init__(self, default_mode: str = "passthrough", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -62,6 +65,13 @@ class AppState(QObject):
         self._active_animation_count = 0
         self._sound_enabled = True
         self._sound_volume = 0.45
+        self._project_title = "Untitled Project"
+        self._project_path = ""
+        self._is_dirty = False
+        self._recent_projects: list[str] = []
+        self._recovery_prompt = ""
+        self._unsaved_prompt = ""
+        self._unsaved_pending_action = ""
 
     @Property(str, notify=interactionModeChanged)
     def interactionMode(self) -> str:
@@ -195,6 +205,38 @@ class AppState(QObject):
     def soundVolume(self) -> float:
         return self._sound_volume
 
+    @Property(str, notify=projectStateChanged)
+    def projectTitle(self) -> str:
+        return self._project_title
+
+    @Property(str, notify=projectStateChanged)
+    def projectPath(self) -> str:
+        return self._project_path
+
+    @Property(bool, notify=projectStateChanged)
+    def isDirty(self) -> bool:
+        return self._is_dirty
+
+    @Property("QVariantList", notify=projectStateChanged)
+    def recentProjects(self) -> list[str]:
+        return list(self._recent_projects)
+
+    @Property(str, notify=recoveryStateChanged)
+    def recoveryPrompt(self) -> str:
+        return self._recovery_prompt
+
+    @Property(bool, notify=recoveryStateChanged)
+    def recoveryAvailable(self) -> bool:
+        return self._recovery_prompt != ""
+
+    @Property(str, notify=unsavedPromptChanged)
+    def unsavedPrompt(self) -> str:
+        return self._unsaved_prompt
+
+    @Property(str, notify=unsavedPromptChanged)
+    def unsavedPendingAction(self) -> str:
+        return self._unsaved_pending_action
+
     def set_interaction_mode(self, mode: str) -> None:
         if mode != self._interaction_mode:
             self._interaction_mode = mode
@@ -323,3 +365,27 @@ class AppState(QObject):
         if abs(v - self._sound_volume) > 1e-4:
             self._sound_volume = v
             self.soundSettingsChanged.emit()
+
+    def set_project_state(self, title: str, path: str, is_dirty: bool, recent: list[str]) -> None:
+        if (
+            title != self._project_title
+            or path != self._project_path
+            or bool(is_dirty) != self._is_dirty
+            or list(recent) != self._recent_projects
+        ):
+            self._project_title = title
+            self._project_path = path
+            self._is_dirty = bool(is_dirty)
+            self._recent_projects = list(recent)
+            self.projectStateChanged.emit()
+
+    def set_recovery_prompt(self, prompt: str) -> None:
+        if prompt != self._recovery_prompt:
+            self._recovery_prompt = prompt
+            self.recoveryStateChanged.emit()
+
+    def set_unsaved_prompt(self, prompt: str, pending_action: str = "") -> None:
+        if prompt != self._unsaved_prompt or pending_action != self._unsaved_pending_action:
+            self._unsaved_prompt = prompt
+            self._unsaved_pending_action = pending_action
+            self.unsavedPromptChanged.emit()

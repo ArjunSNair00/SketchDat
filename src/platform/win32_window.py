@@ -11,6 +11,7 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
 
 HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
@@ -69,6 +70,26 @@ def set_window_click_through(window: QWindow | None, enabled: bool) -> None:
                 new_style = (ex_style | WS_EX_LAYERED | WS_EX_NOACTIVATE) & ~WS_EX_TRANSPARENT
             if new_style != ex_style:
                 _set_win32_style(hwnd, new_style)
+
+
+def set_always_on_top(window: QWindow | None, enabled: bool) -> None:
+    if window is None:
+        return
+    has_hint = bool(window.flags() & Qt.WindowType.WindowStaysOnTopHint)
+    if has_hint != enabled:
+        window.setFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+    if sys.platform == "win32":
+        hwnd = int(window.winId())
+        if hwnd:
+            ctypes.windll.user32.SetWindowPos(
+                ctypes.c_void_p(hwnd),
+                ctypes.c_void_p(HWND_TOPMOST if enabled else HWND_NOTOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
 
 
 def ensure_always_on_top(window: QWindow | None) -> None:

@@ -8,6 +8,7 @@ from PySide6.QtGui import QWindow
 from src.core.logging import get_logger
 from src.core.state import AppState
 from src.platform.win32_window import (
+    set_always_on_top,
     set_overlay_no_activate,
     set_window_click_through,
     stack_overlay_below_composer,
@@ -43,6 +44,13 @@ class OverlayManager(QObject):
 
     def ensure_z_order(self) -> None:
         stack_overlay_below_composer(self._overlay_window, self._composer_window)
+
+    def temporarily_lower_for_dialog(self, lower: bool) -> None:
+        if lower:
+            set_always_on_top(self._overlay_window, False)
+            set_always_on_top(self._composer_window, False)
+        else:
+            self.ensure_z_order()
 
     @Slot(bool)
     def setBackgroundEnabled(self, enabled: bool) -> None:

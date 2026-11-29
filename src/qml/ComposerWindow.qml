@@ -8,11 +8,27 @@ Window {
     objectName: "composerWindow"
     visible: true
     width: 1060
-    height: appState.clarificationPrompt !== "" ? 152 : 112
+    property int extraBannerCount: (appState.clarificationPrompt !== "" ? 1 : 0) + (appState.recoveryAvailable ? 1 : 0) + (appState.unsavedPrompt !== "" ? 1 : 0)
+    property int _prevExtraBanners: 0
+    height: 112 + extraBannerCount * 38
+    onExtraBannerCountChanged: {
+        var delta = extraBannerCount - _prevExtraBanners
+        if (delta !== 0) {
+            composerWindow.y = Math.max(0, composerWindow.y - delta * 38)
+            _prevExtraBanners = extraBannerCount
+        }
+    }
+    onClosing: function(close) {
+        if (sceneController.canCloseNow()) {
+            return
+        }
+        close.accepted = false
+        sceneController.requestQuit()
+    }
     minimumWidth: 680
     minimumHeight: 96
     maximumWidth: 1600
-    maximumHeight: 260
+    maximumHeight: 320
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
@@ -36,6 +52,10 @@ Window {
     Shortcut { sequence: "Ctrl+D"; onActivated: sceneController.duplicateSelected() }
     Shortcut { sequence: "Ctrl+E"; onActivated: sceneController.connectSelected(true) }
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: sceneController.connectSelected(false) }
+    Shortcut { sequence: StandardKey.New; onActivated: sceneController.newProject() }
+    Shortcut { sequence: StandardKey.Open; onActivated: sceneController.openProjectDialog() }
+    Shortcut { sequence: StandardKey.Save; onActivated: sceneController.saveProject() }
+    Shortcut { sequence: StandardKey.SaveAs; onActivated: sceneController.saveProjectAsDialog() }
 
     function actionSvg(body) {
         return 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgb(241,245,249)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>'
@@ -92,6 +112,36 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
+
+                    ActionIconButton {
+                        id: fileMenuBtn
+                        iconSvg: composerWindow.actionSvg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>')
+                        tipText: "Project File (New / Open / Save)"
+                        onClicked: fileMenu.open()
+
+                        Menu {
+                            id: fileMenu
+                            y: -implicitHeight - 6
+                            MenuItem { text: "New Project (Ctrl+N)"; onTriggered: sceneController.newProject() }
+                            MenuItem { text: "Open Project... (Ctrl+O)"; onTriggered: sceneController.openProjectDialog() }
+                            MenuItem { text: "Save (Ctrl+S)"; onTriggered: sceneController.saveProject() }
+                            MenuItem { text: "Save As... (Ctrl+Shift+S)"; onTriggered: sceneController.saveProjectAsDialog() }
+                            MenuSeparator {}
+                            Menu {
+                                title: "Recent Projects"
+                                enabled: appState.recentProjects.length > 0
+                                Instantiator {
+                                    model: appState.recentProjects
+                                    delegate: MenuItem {
+                                        text: modelData
+                                        onTriggered: sceneController.openProject(modelData)
+                                    }
+                                    onObjectAdded: function(index, object) { parent.insertItem(index, object) }
+                                    onObjectRemoved: function(index, object) { parent.removeItem(object) }
+                                }
+                            }
+                        }
+                    }
 
                     Toolbar {}
 
@@ -239,6 +289,78 @@ Window {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
+                    visible: appState.recoveryAvailable
+
+                    Text {
+                        text: appState.recoveryPrompt
+                        color: "#38BDF8"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+
+                    Button {
+                        implicitHeight: 24
+                        implicitWidth: 74
+                        flat: true
+                        onClicked: sceneController.acceptRecovery()
+                        background: Rectangle { radius: 12; color: "#0284C7" }
+                        contentItem: Text { text: "Recover"; color: "#F8FAFC"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                    Button {
+                        implicitHeight: 24
+                        implicitWidth: 68
+                        flat: true
+                        onClicked: sceneController.discardRecovery()
+                        background: Rectangle { radius: 12; color: "#334155" }
+                        contentItem: Text { text: "Discard"; color: "#E2E8F0"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    visible: appState.unsavedPrompt !== ""
+
+                    Text {
+                        text: appState.unsavedPrompt
+                        color: "#FBBF24"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+
+                    Button {
+                        implicitHeight: 24
+                        implicitWidth: 62
+                        flat: true
+                        onClicked: sceneController.resolveUnsavedChanges("save")
+                        background: Rectangle { radius: 12; color: "#0284C7" }
+                        contentItem: Text { text: "Save"; color: "#F8FAFC"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                    Button {
+                        implicitHeight: 24
+                        implicitWidth: 68
+                        flat: true
+                        onClicked: sceneController.resolveUnsavedChanges("discard")
+                        background: Rectangle { radius: 12; color: "#991B1B" }
+                        contentItem: Text { text: "Discard"; color: "#F8FAFC"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                    Button {
+                        implicitHeight: 24
+                        implicitWidth: 64
+                        flat: true
+                        onClicked: sceneController.resolveUnsavedChanges("cancel")
+                        background: Rectangle { radius: 12; color: "#334155" }
+                        contentItem: Text { text: "Cancel"; color: "#E2E8F0"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
                     visible: appState.clarificationPrompt !== ""
 
                     Text {
@@ -307,6 +429,13 @@ Window {
                         color: "#CBD5E1"
                         font.pixelSize: 11
                         elide: Text.ElideRight
+                    }
+
+                    Text {
+                        text: appState.projectTitle + (appState.isDirty ? " *" : "")
+                        color: appState.isDirty ? "#FBBF24" : "#94A3B8"
+                        font.pixelSize: 11
+                        font.weight: appState.isDirty ? Font.DemiBold : Font.Normal
                     }
 
                     Text {

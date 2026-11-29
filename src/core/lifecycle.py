@@ -6,6 +6,10 @@ from typing import Optional
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication, QWindow
+try:
+    from PySide6.QtWidgets import QApplication
+except ImportError:
+    QApplication = QGuiApplication  # type: ignore[misc,assignment]
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 
@@ -42,7 +46,8 @@ class ApplicationLifecycle:
 
     def run(self) -> int:
         self._logger.info("Starting %s", self._config.app_name)
-        self._app = QGuiApplication(sys.argv)
+        self._app = QApplication(sys.argv)
+        self._scene_controller: Optional[SceneController] = None
         self._app.setApplicationName(self._config.app_name)
         self._app.aboutToQuit.connect(self._on_about_to_quit)
 
@@ -60,6 +65,7 @@ class ApplicationLifecycle:
             offset_y=off_y,
         )
         scene_controller = SceneController(scene, state, overlay_manager)
+        self._scene_controller = scene_controller
 
         self._engine = QQmlApplicationEngine()
         ctx = self._engine.rootContext()
@@ -105,8 +111,11 @@ class ApplicationLifecycle:
             display_manager.bind_windows(overlay_window, composer_window)
             overlay_manager.bind_windows(overlay_window, composer_window)
 
+        scene_controller.checkForRecovery()
         self._logger.info("Application ready; entering event loop")
         return self._app.exec()
 
     def _on_about_to_quit(self) -> None:
+        if self._scene_controller is not None:
+            self._scene_controller.shutdownServices()
         self._logger.info("Shutting down %s cleanly", self._config.app_name)

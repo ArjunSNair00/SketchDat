@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import io
 import math
 import queue
@@ -54,7 +55,7 @@ class SoundEffectsManager:
         self._volume = max(0.0, min(1.0, float(volume)))
         self._playback_hook = playback_hook
         self._queue: queue.Queue[tuple[str, float]] = queue.Queue(maxsize=32)
-        self._played_cues: list[tuple[str, float]] = []
+        self._played_cues: deque[tuple[str, float]] = deque(maxlen=100)
         self._stop_event = threading.Event()
         self._worker = threading.Thread(target=self._run_worker, name="doda-sound-fx", daemon=True)
         self._worker.start()

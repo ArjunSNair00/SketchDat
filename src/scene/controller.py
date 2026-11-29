@@ -9,6 +9,7 @@ from urllib.parse import quote
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+from pathlib import Path
 import re
 from src.commands.context import ContextManager
 from src.commands.executor import CommandExecutor
@@ -16,7 +17,17 @@ from src.animation.manager import AnimationManager
 from src.animation.models import AnimationFrameState, AnimationSpec
 from src.audio.sound_fx import SoundEffectsManager
 from src.commands.interpreter import CompositeInterpreter
+from src.core.close_machine import CloseDecision, CloseStateMachine
 from src.core.logging import get_logger
+from src.persistence.autosave import AutosaveService, RecoveryInfo
+from src.persistence.schema import (
+    PersistenceError,
+    ProjectDocumentSettings,
+    ProjectFile,
+    ProjectMetadata,
+    compute_scene_content_hash,
+)
+from src.persistence.service import PersistenceService
 from src.core.state import AppState
 from src.platform.perf_monitor import PerformanceMonitor
 from src.scene.connectors import (
@@ -58,6 +69,7 @@ from src.scene.operations import (
     OperationError,
     SceneOperation,
     UpdateConnectorOp,
+    UpdateNodeOp,
     UpdateStyleOp,
     apply_operation,
 )
@@ -131,6 +143,20 @@ class SceneController(QObject):
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._tick_animations)
         self._last_anim_tick_ns: int = 0
+        self._persistence = PersistenceService()
+        self._autosave = AutosaveService(interval_sec=15.0)
+        self._project_path: Optional[Path] = None
+        self._project_meta = ProjectMetadata(
+            title=str(doc.metadata.get("title") or "Untitled Project")
+        )
+        self._clean_hash: str = compute_scene_content_hash(self._doc)
+        self._pending_recovery: Optional[RecoveryInfo] = None
+        self._close_sm = CloseStateMachine()
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(int(self._autosave.interval_sec * 1000))
+        self._autosave_timer.timeout.connect(self._on_autosave_tick)
+        self._autosave_timer.start()
+        self._sync_project_state()
         self._ism = InteractionStateMachine(initial_tool=state.activeTool)
         self._resolved: dict[str, ResolvedBounds] = resolve_scene_layout(self._doc)
 
@@ -283,6 +309,7 @@ class SceneController(QObject):
         self._resolved = resolve_scene_layout(self._doc)
         self._sync_selection_state()
         self._sync_history_state()
+        self._sync_project_state()
         self.nodesChanged.emit()
         for node in self._doc.nodes.values():
             self._emit_node_geometry(node)
@@ -1331,6 +1358,7 @@ class SceneController(QObject):
 
     @Slot()
     def clearAll(self) -> None:
+        self._context.clear()
         if not self._doc.nodes and not self._doc.connectors:
             return
         before = self._history.snapshot(self._doc)
@@ -1506,14 +1534,14 @@ class SceneController(QObject):
             if abs(dx) > 1e-3 or abs(dy) > 1e-3:
                 moved = True
                 for m in members:
-                    m.x += dx
-                    m.y += dy
+                    updates: dict[str, Any] = {"x": m.x + dx, "y": m.y + dy}
                     if m.x2 is not None:
-                        m.x2 += dx
+                        updates["x2"] = m.x2 + dx
                     if m.y2 is not None:
-                        m.y2 += dy
+                        updates["y2"] = m.y2 + dy
                     if m.type == NodeType.FREEHAND and m.points:
-                        m.points = [(px + dx, py + dy) for (px, py) in m.points]
+                        updates["points"] = [(px + dx, py + dy) for (px, py) in m.points]
+                    apply_operation(self._doc, UpdateNodeOp(node_id=m.id, updates=updates))
 
         if moved:
             self._history.record("Arrange to grid", before, self._history.snapshot(self._doc))
@@ -1680,9 +1708,253 @@ class SceneController(QObject):
         self._state.clear_clarification()
         self._state.set_status_message("Clarification dismissed.")
 
+    def _current_project_file(self) -> ProjectFile:
+        return ProjectFile(
+            metadata=self._project_meta,
+            settings=ProjectDocumentSettings(
+                background_enabled=self._state.backgroundEnabled,
+                background_color=self._state.backgroundColor,
+                background_opacity=self._state.backgroundOpacity,
+            ),
+            scene=self._doc,
+        )
+
+    @property
+    def is_dirty(self) -> bool:
+        return compute_scene_content_hash(self._doc) != self._clean_hash
+
+    def _sync_project_state(self) -> None:
+        title = self._project_meta.title or (self._project_path.stem if self._project_path else "Untitled Project")
+        path_str = str(self._project_path) if self._project_path else ""
+        self._state.set_project_state(
+            title=title,
+            path=path_str,
+            is_dirty=self.is_dirty,
+            recent=self._persistence.get_recent_projects(),
+        )
+
+    def _on_autosave_tick(self) -> None:
+        if self.is_dirty:
+            self._autosave.enqueue_autosave(
+                self._current_project_file(),
+                self._project_path,
+                is_dirty=True,
+            )
+
+    def _reset_transient_ui_state(self) -> None:
+        self.cancelAnimations()
+        self._ism.cancel_gesture()
+        self._context.pending_command_text = None
+        self._state.clear_clarification()
+        self._state.set_unsaved_prompt("", "")
+
+    def _apply_loaded_project(self, project: ProjectFile, path: Optional[Path]) -> None:
+        self._reset_transient_ui_state()
+        self._doc = project.scene
+        self._history.clear()
+        self._context.clear()
+        self._close_sm.reset()
+        self._project_path = path
+        self._project_meta = project.metadata
+        self._state.set_background_enabled(project.settings.background_enabled)
+        self._state.set_background_color(project.settings.background_color)
+        self._state.set_background_opacity(project.settings.background_opacity)
+        self._clean_hash = compute_scene_content_hash(self._doc)
+        self._refresh_all()
+        self._overlay_manager.ensure_z_order()
+
+    @Slot()
+    def newProject(self) -> None:
+        if self.is_dirty:
+            self._state.set_unsaved_prompt(
+                f"Save changes to '{self._project_meta.title}' before creating a new project?",
+                "new",
+            )
+            return
+        proj = self._persistence.new_project()
+        self._apply_loaded_project(proj, None)
+        self._state.set_status_message("Created new project.")
+
+    @Slot()
+    def openProjectDialog(self) -> None:
+        try:
+            from PySide6.QtWidgets import QFileDialog
+        except ImportError:
+            self._state.set_status_message("File dialog is unavailable in this environment.")
+            return
+        self._overlay_manager.temporarily_lower_for_dialog(True)
+        try:
+            chosen, _ = QFileDialog.getOpenFileName(
+                None,
+                "Open Project",
+                str(self._project_path.parent) if self._project_path else str(Path.home()),
+                "Overlay Project (*.doda.json *.json);;All Files (*)",
+            )
+        finally:
+            self._overlay_manager.temporarily_lower_for_dialog(False)
+        if chosen:
+            self.openProject(chosen)
+
+    @Slot(str)
+    def openProject(self, path_str: str) -> None:
+        if not path_str:
+            return
+        if self.is_dirty:
+            self._state.set_unsaved_prompt(
+                f"Save changes to '{self._project_meta.title}' before opening '{Path(path_str).name}'?",
+                f"open:{path_str}",
+            )
+            return
+        self._perform_open_project(path_str)
+
+    def _perform_open_project(self, path_str: str) -> bool:
+        target = Path(path_str)
+        try:
+            project = self._persistence.load_project(target)
+        except PersistenceError as exc:
+            self._state.set_status_message(f"Open failed: {exc}")
+            return False
+        self._apply_loaded_project(project, target)
+        self._autosave.clear_recovery(target)
+        self._state.set_status_message(f"Opened '{target.name}'.")
+        return True
+
+    @Slot(result=bool)
+    def saveProject(self) -> bool:
+        if self._project_path is None:
+            return self.saveProjectAsDialog()
+        return self.saveProjectTo(str(self._project_path))
+
+    @Slot(result=bool)
+    def saveProjectAsDialog(self) -> bool:
+        try:
+            from PySide6.QtWidgets import QFileDialog
+        except ImportError:
+            self._state.set_status_message("File dialog is unavailable in this environment.")
+            return False
+        default_dir = str(self._project_path.parent) if self._project_path else str(Path.home())
+        self._overlay_manager.temporarily_lower_for_dialog(True)
+        try:
+            chosen, _ = QFileDialog.getSaveFileName(
+                None,
+                "Save Project As",
+                str(Path(default_dir) / f"{self._project_meta.title or 'project'}.doda.json"),
+                "Overlay Project (*.doda.json *.json);;All Files (*)",
+            )
+        finally:
+            self._overlay_manager.temporarily_lower_for_dialog(False)
+        if not chosen:
+            return False
+        return self.saveProjectTo(chosen)
+
+    @Slot(str, result=bool)
+    def saveProjectTo(self, path_str: str) -> bool:
+        target = Path(path_str)
+        if target.suffix.lower() != ".json":
+            target = target.with_suffix(".doda.json")
+        try:
+            saved = self._persistence.save_project(self._current_project_file(), target)
+        except PersistenceError as exc:
+            self._state.set_status_message(f"Save failed: {exc}")
+            return False
+        self._project_path = target
+        self._project_meta = saved.metadata
+        self._clean_hash = compute_scene_content_hash(self._doc)
+        self._autosave.clear_recovery(target)
+        self._sync_project_state()
+        self._state.set_status_message(f"Saved '{target.name}'.")
+        return True
+
+    @Slot()
+    def checkForRecovery(self) -> None:
+        info = self._autosave.find_pending_recovery()
+        if info is None:
+            self._state.set_recovery_prompt("")
+            return
+        self._pending_recovery = info
+        when = info.saved_at[:19].replace("T", " ") if info.saved_at else "previous session"
+        newer_note = " (newer than saved file)" if info.is_newer_than_primary else ""
+        self._state.set_recovery_prompt(
+            f"Recover unsaved snapshot for '{info.title}' from {when}{newer_note}?"
+        )
+
+    @Slot()
+    def acceptRecovery(self) -> None:
+        info = self._pending_recovery
+        self._pending_recovery = None
+        self._state.set_recovery_prompt("")
+        if info is None:
+            return
+        try:
+            proj = self._autosave.load_recovery_project(info.recovery_path)
+            self._apply_loaded_project(proj, info.primary_path)
+            # Mark recovered snapshot as dirty so user remembers to save to primary file
+            self._clean_hash = ""
+            self._sync_project_state()
+            self._state.set_status_message(f"Recovered '{proj.metadata.title}'. Save to persist changes.")
+        except PersistenceError as exc:
+            self._state.set_status_message(f"Recovery failed: {exc}")
+
+    @Slot()
+    def discardRecovery(self) -> None:
+        info = self._pending_recovery
+        self._pending_recovery = None
+        self._state.set_recovery_prompt("")
+        self._autosave.clear_recovery(info.primary_path if info else None)
+        self._state.set_status_message("Discarded recovery snapshot.")
+
+    @Slot(result=bool)
+    def canCloseNow(self) -> bool:
+        return self._close_sm.close_approved
+
+    @Slot(str)
+    def resolveUnsavedChanges(self, choice: str) -> None:
+        pending = self._state.unsavedPendingAction
+        self._state.set_unsaved_prompt("", "")
+
+        if pending == "quit":
+            decision = self._close_sm.resolve(choice, self.saveProject)
+            if decision == CloseDecision.CLOSE_NOW:
+                self._force_quit()
+            return
+
+        if choice == "cancel":
+            return
+        if choice == "save":
+            if not self.saveProject():
+                return
+        if pending == "new":
+            proj = self._persistence.new_project()
+            self._apply_loaded_project(proj, None)
+            self._state.set_status_message("Created new project.")
+        elif pending.startswith("open:"):
+            self._perform_open_project(pending[5:])
+
+    @Slot()
+    def requestQuit(self) -> None:
+        decision = self._close_sm.request_close(self.is_dirty)
+        if decision == CloseDecision.CLOSE_NOW:
+            self._force_quit()
+        elif decision == CloseDecision.PROMPT_USER:
+            self._state.set_unsaved_prompt(
+                f"Save changes to '{self._project_meta.title}' before closing?",
+                "quit",
+            )
+
+    def _force_quit(self) -> None:
+        logger.info("Quit requested from composer")
+        self.shutdownServices()
+        QGuiApplication.quit()
+
+    def shutdownServices(self) -> None:
+        self._autosave_timer.stop()
+        self.cancelAnimations()
+        if self._close_sm.should_clear_recovery_on_exit(self.is_dirty):
+            self._autosave.clear_recovery(self._project_path)
+        self._autosave.shutdown()
+        self._sound_fx.shutdown()
+
     @Slot()
     def quitApp(self) -> None:
-        logger.info("Quit requested from composer")
-        self.cancelAnimations()
-        self._sound_fx.shutdown()
-        QGuiApplication.quit()
+        self.requestQuit()
+

@@ -60,6 +60,11 @@ class ContextManager:
         self.last_referenced_id: Optional[str] = None
         self.pending_command_text: Optional[str] = None
 
+    def clear(self) -> None:
+        self.recent_node_ids.clear()
+        self.last_referenced_id = None
+        self.pending_command_text = None
+
     def record_created(self, node_id: str) -> None:
         if node_id in self.recent_node_ids:
             self.recent_node_ids.remove(node_id)
