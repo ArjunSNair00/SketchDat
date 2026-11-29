@@ -55,6 +55,55 @@ a = Analysis(
     noarchive=False,
 )
 
+# Trim unused PySide6/Qt translations, extra QML themes, and unused plugins to cut bundle size
+_DROP_SUBSTRINGS = (
+    "pyside6/translations/",
+    "opengl32sw.dll",
+    "qtquick/controls/material",
+    "qtquick/controls/universal",
+    "qtquick/controls/fusion",
+    "qtquick/controls/imagine",
+    "qtquick/controls/fluentwinui3",
+    "qtquick/controls/ios",
+    "qtquick/controls/macos",
+    "qtquick/particles",
+    "qtquick/virtualkeyboard",
+    "qtquick/timeline",
+    "qtquick/localstorage",
+    "qtquick/dialogs",
+    "qtquick/pdf",
+    "qtquick/effects",
+    "qt5compat",
+    "qtquick3d",
+    "plugins/sqldrivers",
+    "plugins/qmltooling",
+    "plugins/designer",
+    "plugins/sensors",
+    "plugins/position",
+    "plugins/geoservices",
+    "plugins/multimedia",
+    "plugins/texttospeech",
+    "plugins/webview",
+    "plugins/generic",
+    "qgif.dll",
+    "qtiff.dll",
+    "qwebp.dll",
+    "qwbmp.dll",
+    "qtga.dll",
+    "qmng.dll",
+    "qjp2.dll",
+    "qicns.dll",
+)
+
+
+def _keep_entry(entry) -> bool:
+    dest = entry[0].replace("\\", "/").lower()
+    return not any(tok in dest for tok in _DROP_SUBSTRINGS)
+
+
+a.binaries = [e for e in a.binaries if _keep_entry(e)]
+a.datas = [e for e in a.datas if _keep_entry(e)]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
