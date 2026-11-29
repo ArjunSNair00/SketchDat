@@ -9,18 +9,26 @@ Window {
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
 
-    Shortcut {
-        sequence: "Escape"
-        onActivated: sceneController.clearSelection()
-    }
-    Shortcut {
-        sequence: StandardKey.Undo
-        onActivated: sceneController.undo()
-    }
-    Shortcut {
-        sequence: StandardKey.Redo
-        onActivated: sceneController.redo()
-    }
+    Shortcut { sequence: "Escape"; onActivated: sceneController.handleEscape() }
+    Shortcut { sequence: "1"; onActivated: overlayManager.selectTool("select") }
+    Shortcut { sequence: "2"; onActivated: overlayManager.setLassoSelectMode(!appState.lassoSelectMode) }
+    Shortcut { sequence: "3"; onActivated: overlayManager.selectTool("rectangle") }
+    Shortcut { sequence: "4"; onActivated: overlayManager.selectTool("ellipse") }
+    Shortcut { sequence: "5"; onActivated: overlayManager.selectTool("line") }
+    Shortcut { sequence: "6"; onActivated: overlayManager.selectTool("arrow") }
+    Shortcut { sequence: "7"; onActivated: overlayManager.selectTool("dotted") }
+    Shortcut { sequence: "8"; onActivated: overlayManager.selectTool("freehand") }
+    Shortcut { sequence: "9"; onActivated: overlayManager.selectTool("passthrough") }
+    Shortcut { sequence: StandardKey.Undo; onActivated: sceneController.undo() }
+    Shortcut { sequence: "Ctrl+Shift+Z"; onActivated: sceneController.redo() }
+    Shortcut { sequence: "Ctrl+Y"; onActivated: sceneController.arrangeToGrid() }
+    Shortcut { sequence: StandardKey.Cut; onActivated: sceneController.cutSelected() }
+    Shortcut { sequence: StandardKey.Delete; onActivated: sceneController.deleteSelected() }
+    Shortcut { sequence: StandardKey.Copy; onActivated: sceneController.copySelected() }
+    Shortcut { sequence: StandardKey.Paste; onActivated: sceneController.pasteClipboard() }
+    Shortcut { sequence: "Ctrl+D"; onActivated: sceneController.duplicateSelected() }
+    Shortcut { sequence: "Ctrl+E"; onActivated: sceneController.connectSelected(true) }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: sceneController.connectSelected(false) }
 
     property bool isDrawingStroke: false
     property var liveStrokePoints: []
@@ -32,41 +40,237 @@ Window {
     property real shapeCurX: 0
     property real shapeCurY: 0
 
+    property bool isPullingCable: false
+    property real pullFixedX: 0
+    property real pullFixedY: 0
+    property real pullCurX: 0
+    property real pullCurY: 0
+    property bool pullArrowhead: false
+    property bool pullDashed: false
+
+    property bool isMarqueeSelecting: false
+    property bool isLassoSelecting: false
+    property bool hoveringRotate: false
+    property string hoveringResize: ""
+    property real hoverX: 0
+    property real hoverY: 0
+    property var lassoPoints: []
+    property bool marqueeAdd: false
+    property bool marqueeToggleOnClick: false
+    property real marqueeStartX: 0
+    property real marqueeStartY: 0
+    property real marqueeCurX: 0
+    property real marqueeCurY: 0
+
+
+    // Optional canvas background (transparent by default; dark grey when enabled)
+    Rectangle {
+        id: canvasBackdrop
+        anchors.fill: parent
+        z: -1000
+        color: appState.backgroundEnabled ? appState.backgroundColor : "transparent"
+        opacity: appState.backgroundEnabled ? appState.backgroundOpacity : 1.0
+    }
+
     MouseArea {
         id: overlayMouseArea
         anchors.fill: parent
         enabled: appState.overlayVisible && !appState.isPassThrough
         acceptedButtons: Qt.LeftButton
+        hoverEnabled: true
         cursorShape: {
             if (appState.isPassThrough) return Qt.ArrowCursor
+            if (overlayWindow.hoveringResize === "ns") return Qt.SizeVerCursor
+            if (overlayWindow.hoveringResize === "ew") return Qt.SizeHorCursor
+            if (overlayWindow.hoveringResize === "nwse") return Qt.SizeFDiagCursor
+            if (overlayWindow.hoveringResize === "nesw") return Qt.SizeBDiagCursor
+            if (overlayWindow.hoveringRotate) return Qt.OpenHandCursor
             if (appState.isFreehand) return Qt.PointingHandCursor
             return Qt.CrossCursor
         }
 
+        function constrainShapePoint(x1, y1, mx, my, tool, shiftHeld, ctrlHeld) {
+            if (tool === "rectangle" || tool === "ellipse") {
+                if (shiftHeld) {
+                    var side = Math.max(Math.abs(mx - x1), Math.abs(my - y1))
+                    return [
+                        x1 + (mx >= x1 ? side : -side),
+                        y1 + (my >= y1 ? side : -side)
+                    ]
+                }
+                return [mx, my]
+            }
+            if (tool === "line" || tool === "arrow" || tool === "dotted" || tool === "freehand") {
+                if (shiftHeld && ctrlHeld) {
+                    return [x1, my] // Vertical line
+                }
+                if (shiftHeld) {
+                    return [mx, y1] // Horizontal line
+                }
+            }
+            return [mx, my]
+        }
+
         onPressed: function(mouse) {
+            var ctrlHeld = (mouse.modifiers & Qt.ControlModifier) !== 0
+            var shiftHeld = (mouse.modifiers & Qt.ShiftModifier) !== 0
+            var altHeld = (mouse.modifiers & Qt.AltModifier) !== 0
+
+            // Alt+Drag in any shape tool or select tool duplicates and drags the duplicate
+            if (altHeld) {
+                if (sceneController.beginAltDuplicateDrag(mouse.x, mouse.y)) {
+                    return
+                }
+            }
+
+            // Select mode: normal drag -> marquee (or move if on selected shape/handle); Ctrl+drag -> add to marquee
+            if (appState.isSelectMode) {
+                if (ctrlHeld) {
+                    if (appState.lassoSelectMode) {
+                        overlayWindow.isLassoSelecting = true
+                        overlayWindow.marqueeAdd = true
+                        overlayWindow.marqueeToggleOnClick = true
+                        overlayWindow.lassoPoints = [[mouse.x, mouse.y]]
+                    } else {
+                        overlayWindow.isMarqueeSelecting = true
+                        overlayWindow.marqueeAdd = true
+                        overlayWindow.marqueeToggleOnClick = true
+                        overlayWindow.marqueeStartX = mouse.x
+                        overlayWindow.marqueeStartY = mouse.y
+                        overlayWindow.marqueeCurX = mouse.x
+                        overlayWindow.marqueeCurY = mouse.y
+                    }
+                    sceneController.beginMarqueeSelection(overlayWindow.marqueeAdd)
+                    liveShapeCanvas.requestPaint()
+                    return
+                }
+                if (shiftHeld) {
+                    sceneController.trySelectOrEditAt(mouse.x, mouse.y, false)
+                    return
+                }
+                if (sceneController.trySelectOrEditAt(mouse.x, mouse.y, false)) {
+                    return
+                }
+                if (appState.lassoSelectMode) {
+                    overlayWindow.isLassoSelecting = true
+                    overlayWindow.marqueeAdd = false
+                    overlayWindow.marqueeToggleOnClick = false
+                    overlayWindow.lassoPoints = [[mouse.x, mouse.y]]
+                } else {
+                    overlayWindow.isMarqueeSelecting = true
+                    overlayWindow.marqueeAdd = false
+                    overlayWindow.marqueeToggleOnClick = false
+                    overlayWindow.marqueeStartX = mouse.x
+                    overlayWindow.marqueeStartY = mouse.y
+                    overlayWindow.marqueeCurX = mouse.x
+                    overlayWindow.marqueeCurY = mouse.y
+                }
+                sceneController.beginMarqueeSelection(overlayWindow.marqueeAdd)
+                liveShapeCanvas.requestPaint()
+                return
+            }
+
+            // Ctrl+drag (without Shift) in drawing tools -> add to marquee
+            if (ctrlHeld && !shiftHeld) {
+                overlayWindow.isMarqueeSelecting = true
+                overlayWindow.marqueeAdd = true
+                overlayWindow.marqueeToggleOnClick = true
+                overlayWindow.marqueeStartX = mouse.x
+                overlayWindow.marqueeStartY = mouse.y
+                overlayWindow.marqueeCurX = mouse.x
+                overlayWindow.marqueeCurY = mouse.y
+                sceneController.beginMarqueeSelection(true)
+                liveShapeCanvas.requestPaint()
+                return
+            }
+
             if (appState.isFreehand) {
                 overlayWindow.isDrawingStroke = true
                 overlayWindow.liveStrokePoints = [[mouse.x, mouse.y]]
                 overlayWindow.lastDrawnIndex = 0
                 liveStrokeCanvas.clearNext = true
                 liveStrokeCanvas.requestPaint()
-            } else if (appState.isShapeTool) {
+                return
+            }
+
+            var pullInfo = sceneController.tryBeginConnectorPull(mouse.x, mouse.y)
+            if (pullInfo && pullInfo.length === 4) {
+                overlayWindow.isPullingCable = true
+                overlayWindow.pullFixedX = pullInfo[0]
+                overlayWindow.pullFixedY = pullInfo[1]
+                overlayWindow.pullArrowhead = pullInfo[2]
+                overlayWindow.pullDashed = pullInfo[3]
+                overlayWindow.pullCurX = mouse.x
+                overlayWindow.pullCurY = mouse.y
+                liveShapeCanvas.requestPaint()
+                return
+            }
+
+            if (appState.isConnectorTool) {
                 overlayWindow.isPlacingShape = true
                 overlayWindow.shapeStartX = mouse.x
                 overlayWindow.shapeStartY = mouse.y
                 overlayWindow.shapeCurX = mouse.x
                 overlayWindow.shapeCurY = mouse.y
                 liveShapeCanvas.requestPaint()
+            } else if (appState.isShapeTool) {
+                // Shift+drag forces symmetrical shape creation; normal click on existing shape selects it
+                if (!shiftHeld && sceneController.trySelectOrEditAt(mouse.x, mouse.y, false)) {
+                    overlayWindow.isPlacingShape = false
+                } else {
+                    overlayWindow.isPlacingShape = true
+                    overlayWindow.shapeStartX = mouse.x
+                    overlayWindow.shapeStartY = mouse.y
+                    overlayWindow.shapeCurX = mouse.x
+                    overlayWindow.shapeCurY = mouse.y
+                    liveShapeCanvas.requestPaint()
+                }
             } else {
-                var shiftHeld = (mouse.modifiers & Qt.ShiftModifier) !== 0
-                sceneController.beginOverlayPointer(mouse.x, mouse.y, shiftHeld)
+                sceneController.beginOverlayPointer(mouse.x, mouse.y, false)
             }
         }
 
         onPositionChanged: function(mouse) {
-            if (!pressed) return
-            if (appState.isFreehand) {
+            if (!pressed) {
+                overlayWindow.hoverX = mouse.x
+                overlayWindow.hoverY = mouse.y
+                overlayWindow.hoveringResize = sceneController.getResizeCursorAt(mouse.x, mouse.y)
+                overlayWindow.hoveringRotate = (overlayWindow.hoveringResize === "") && sceneController.isRotationZoneAt(mouse.x, mouse.y)
+                return
+            }
+            var ctrlHeld = (mouse.modifiers & Qt.ControlModifier) !== 0
+            var shiftHeld = (mouse.modifiers & Qt.ShiftModifier) !== 0
+
+            if (overlayWindow.isLassoSelecting) {
+                overlayWindow.lassoPoints.push([mouse.x, mouse.y])
+                sceneController.updateLassoSelection(overlayWindow.lassoPoints, overlayWindow.marqueeAdd)
+                liveShapeCanvas.requestPaint()
+            } else if (overlayWindow.isMarqueeSelecting) {
+                overlayWindow.marqueeCurX = mouse.x
+                overlayWindow.marqueeCurY = mouse.y
+                sceneController.updateMarqueeSelection(
+                    overlayWindow.marqueeStartX,
+                    overlayWindow.marqueeStartY,
+                    mouse.x,
+                    mouse.y,
+                    overlayWindow.marqueeAdd
+                )
+                liveShapeCanvas.requestPaint()
+            } else if (overlayWindow.isPullingCable) {
+                overlayWindow.pullCurX = mouse.x
+                overlayWindow.pullCurY = mouse.y
+                liveShapeCanvas.requestPaint()
+            } else if (overlayWindow.isDrawingStroke) {
                 var pts = overlayWindow.liveStrokePoints
+                if (shiftHeld && pts.length > 0) {
+                    var startPt = pts[0]
+                    var c = constrainShapePoint(startPt[0], startPt[1], mouse.x, mouse.y, "freehand", shiftHeld, ctrlHeld)
+                    overlayWindow.liveStrokePoints = [startPt, c]
+                    overlayWindow.lastDrawnIndex = 0
+                    liveStrokeCanvas.clearNext = true
+                    liveStrokeCanvas.requestPaint()
+                    return
+                }
                 if (pts.length > 0) {
                     var last = pts[pts.length - 1]
                     var dx = mouse.x - last[0]
@@ -78,19 +282,63 @@ Window {
                 pts.push([mouse.x, mouse.y])
                 liveStrokeCanvas.requestPaint()
             } else if (overlayWindow.isPlacingShape) {
-                overlayWindow.shapeCurX = mouse.x
-                overlayWindow.shapeCurY = mouse.y
+                var snapped = constrainShapePoint(
+                    overlayWindow.shapeStartX,
+                    overlayWindow.shapeStartY,
+                    mouse.x,
+                    mouse.y,
+                    appState.activeTool,
+                    shiftHeld,
+                    ctrlHeld
+                )
+                overlayWindow.shapeCurX = snapped[0]
+                overlayWindow.shapeCurY = snapped[1]
                 liveShapeCanvas.requestPaint()
             } else {
-                sceneController.updateOverlayPointer(mouse.x, mouse.y)
+                sceneController.updateOverlayPointer(mouse.x, mouse.y, shiftHeld)
             }
         }
 
         onReleased: function(mouse) {
-            if (appState.isFreehand) {
+            var ctrlHeld = (mouse.modifiers & Qt.ControlModifier) !== 0
+            var shiftHeld = (mouse.modifiers & Qt.ShiftModifier) !== 0
+
+            if (overlayWindow.isLassoSelecting) {
+                overlayWindow.isLassoSelecting = false
+                liveShapeCanvas.requestPaint()
+                sceneController.commitLassoSelection(
+                    overlayWindow.lassoPoints,
+                    overlayWindow.marqueeAdd,
+                    overlayWindow.marqueeToggleOnClick
+                )
+                overlayWindow.lassoPoints = []
+            } else if (overlayWindow.isMarqueeSelecting) {
+                overlayWindow.isMarqueeSelecting = false
+                liveShapeCanvas.requestPaint()
+                sceneController.commitMarqueeSelection(
+                    overlayWindow.marqueeStartX,
+                    overlayWindow.marqueeStartY,
+                    mouse.x,
+                    mouse.y,
+                    overlayWindow.marqueeAdd,
+                    overlayWindow.marqueeToggleOnClick
+                )
+            } else if (overlayWindow.isPullingCable) {
+                overlayWindow.isPullingCable = false
+                liveShapeCanvas.requestPaint()
+                sceneController.endConnectorPull(mouse.x, mouse.y)
+            } else if (overlayWindow.isDrawingStroke) {
                 var pts = overlayWindow.liveStrokePoints
+                if (shiftHeld && pts.length > 0) {
+                    var startPt = pts[0]
+                    var c = constrainShapePoint(startPt[0], startPt[1], mouse.x, mouse.y, "freehand", shiftHeld, ctrlHeld)
+                    pts = [startPt, c]
+                }
                 if (pts.length >= 2) {
                     sceneController.commitFreehandStroke(pts)
+                } else {
+                    sceneController.beginOverlayPointer(mouse.x, mouse.y, false)
+                    sceneController.endOverlayPointer(mouse.x, mouse.y)
                 }
                 overlayWindow.isDrawingStroke = false
                 overlayWindow.liveStrokePoints = []
@@ -98,14 +346,23 @@ Window {
                 liveStrokeCanvas.clearNext = true
                 liveStrokeCanvas.requestPaint()
             } else if (overlayWindow.isPlacingShape) {
+                var snapped = constrainShapePoint(
+                    overlayWindow.shapeStartX,
+                    overlayWindow.shapeStartY,
+                    mouse.x,
+                    mouse.y,
+                    appState.activeTool,
+                    shiftHeld,
+                    ctrlHeld
+                )
                 overlayWindow.isPlacingShape = false
                 liveShapeCanvas.requestPaint()
                 sceneController.commitStructuredShape(
                     appState.activeTool,
                     overlayWindow.shapeStartX,
                     overlayWindow.shapeStartY,
-                    mouse.x,
-                    mouse.y
+                    snapped[0],
+                    snapped[1]
                 )
             } else {
                 sceneController.endOverlayPointer(mouse.x, mouse.y)
@@ -113,60 +370,119 @@ Window {
         }
     }
 
-    // Connectors layer
-    Repeater {
-        model: sceneController.connectors
 
-        delegate: Item {
-            required property var modelData
-            anchors.fill: parent
-            z: modelData.zIndex
-            visible: modelData.visible
-            opacity: modelData.opacity
+    // Figma-style corner rotation indicator near cursor when hovering outer corner zones
+    Rectangle {
+        visible: overlayWindow.hoveringRotate && !appState.isPassThrough
+        x: overlayWindow.hoverX + 12
+        y: overlayWindow.hoverY - 24
+        width: 22
+        height: 22
+        radius: 11
+        z: 10000
+        color: "#E60F172A"
+        border.color: "#38BDF8"
+        border.width: 1
+        Text {
+            anchors.centerIn: parent
+            text: "↻"
+            color: "#38BDF8"
+            font.pixelSize: 13
+            font.bold: true
+        }
+    }
 
-            Canvas {
-                id: connCanvas
-                anchors.fill: parent
-                property var connData: modelData
-                onConnDataChanged: requestPaint()
-                Component.onCompleted: requestPaint()
+    // Persistent single-canvas Connectors layer (zero Repeater rebuild flicker during drag)
+    Canvas {
+        id: connectorsCanvas
+        anchors.fill: parent
+        z: 500
+        property var connectorList: sceneController.connectors
 
-                onPaint: {
-                    var ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    var pts = connData.points
-                    if (!pts || pts.length < 2) return
+        Component.onCompleted: requestPaint()
 
-                    ctx.beginPath()
-                    ctx.lineCap = "round"
-                    ctx.lineJoin = "round"
-                    ctx.lineWidth = connData.strokeWidth
-                    ctx.strokeStyle = connData.strokeColor
-                    ctx.moveTo(pts[0][0], pts[0][1])
+        Connections {
+            target: sceneController
+            function onConnectorsChanged() {
+                connectorsCanvas.connectorList = sceneController.connectors
+                connectorsCanvas.requestPaint()
+            }
+            function onConnectorsLiveUpdated(list) {
+                connectorsCanvas.connectorList = list
+                connectorsCanvas.requestPaint()
+            }
+        }
 
-                    if (connData.style === "curved" && pts.length === 4) {
-                        ctx.bezierCurveTo(
-                            pts[1][0], pts[1][1],
-                            pts[2][0], pts[2][1],
-                            pts[3][0], pts[3][1]
-                        )
-                    } else {
-                        for (var i = 1; i < pts.length; i++) {
-                            ctx.lineTo(pts[i][0], pts[i][1])
-                        }
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            var list = connectorList
+            if (!list) return
+
+            for (var idx = 0; idx < list.length; idx++) {
+                var connData = list[idx]
+                if (!connData.visible) continue
+                var pts = connData.points
+                if (!pts || pts.length < 2) continue
+
+                ctx.save()
+                ctx.globalAlpha = connData.opacity
+                ctx.beginPath()
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                ctx.lineWidth = connData.selected ? connData.strokeWidth + 1.2 : connData.strokeWidth
+                ctx.strokeStyle = connData.selected ? "#FACC15" : connData.strokeColor
+                if (connData.dashed) {
+                    ctx.setLineDash([7, 6])
+                }
+                ctx.moveTo(pts[0][0], pts[0][1])
+
+                if (connData.style === "curved" && pts.length === 4) {
+                    ctx.bezierCurveTo(
+                        pts[1][0], pts[1][1],
+                        pts[2][0], pts[2][1],
+                        pts[3][0], pts[3][1]
+                    )
+                } else {
+                    for (var i = 1; i < pts.length; i++) {
+                        ctx.lineTo(pts[i][0], pts[i][1])
                     }
+                }
+                ctx.stroke()
+                ctx.restore()
+
+                if (connData.arrowhead && connData.arrowPoints && connData.arrowPoints.length === 3) {
+                    var ap = connData.arrowPoints
+                    ctx.save()
+                    ctx.globalAlpha = connData.opacity
+                    ctx.beginPath()
+                    ctx.fillStyle = connData.selected ? "#FACC15" : connData.strokeColor
+                    ctx.moveTo(ap[0][0], ap[0][1])
+                    ctx.lineTo(ap[1][0], ap[1][1])
+                    ctx.lineTo(ap[2][0], ap[2][1])
+                    ctx.closePath()
+                    ctx.fill()
+                    ctx.restore()
+                }
+
+                if (connData.selected) {
+                    var pStart = pts[0]
+                    var pEnd = pts[pts.length - 1]
+                    ctx.save()
+                    ctx.lineWidth = 2
+                    ctx.strokeStyle = "#0F172A"
+                    ctx.fillStyle = "#FACC15"
+                    ctx.beginPath()
+                    ctx.arc(pStart[0], pStart[1], 7, 0, Math.PI * 2)
+                    ctx.fill()
                     ctx.stroke()
 
-                    if (connData.arrowhead && connData.arrowPoints && connData.arrowPoints.length === 3) {
-                        var ap = connData.arrowPoints
-                        ctx.beginPath()
-                        ctx.fillStyle = connData.strokeColor
-                        ctx.moveTo(ap[0][0], ap[0][1])
-                        ctx.lineTo(ap[1][0], ap[1][1])
-                        ctx.lineTo(ap[2][0], ap[2][1])
-                        ctx.closePath()
-                        ctx.fill()
-                    }
+                    ctx.fillStyle = "#38BDF8"
+                    ctx.beginPath()
+                    ctx.arc(pEnd[0], pEnd[1], 7, 0, Math.PI * 2)
+                    ctx.fill()
+                    ctx.stroke()
+                    ctx.restore()
                 }
             }
         }
@@ -198,6 +514,19 @@ Window {
             opacity: modelData.opacity
             transformOrigin: Item.Center
             rotation: (modelData.kind === "line" || modelData.kind === "arrow") ? 0 : nodeRotation
+
+            onModelDataChanged: {
+                nodeX = modelData.x
+                nodeY = modelData.y
+                nodeWidth = modelData.width
+                nodeHeight = modelData.height
+                nodeX2 = modelData.x2
+                nodeY2 = modelData.y2
+                nodeRotation = modelData.rotation
+                nodePoints = modelData.points
+                if (modelData.kind === "freehand") freehandCanvas.requestPaint()
+                if (modelData.kind === "arrow") arrowHeadCanvas.requestPaint()
+            }
 
             Connections {
                 target: sceneController
@@ -288,6 +617,7 @@ Window {
                 ShapePath {
                     strokeColor: modelData.strokeColor
                     strokeWidth: modelData.strokeWidth
+                    strokeStyle: modelData.dashed ? ShapePath.DashLine : ShapePath.SolidLine
                     fillColor: "transparent"
                     capStyle: ShapePath.RoundCap
                     startX: 0
@@ -299,7 +629,6 @@ Window {
                 }
             }
 
-            // Arrowhead for arrow primitive
             Canvas {
                 id: arrowHeadCanvas
                 x: (nodeWrapper.nodeX2 - nodeWrapper.nodeX) - 20
@@ -378,7 +707,6 @@ Window {
                 }
             }
 
-            // Selection decoration for bounding-box shapes (resize + rotation handles)
             Item {
                 id: selectionOutline
                 anchors.fill: parent
@@ -393,7 +721,6 @@ Window {
                     radius: 2
                 }
 
-                // Rotation stem + handle
                 Rectangle {
                     width: 2
                     height: 18
@@ -413,7 +740,6 @@ Window {
                     anchors.bottomMargin: 15
                 }
 
-                // Four corner resize handles
                 Rectangle {
                     width: 10; height: 10; radius: 2
                     color: "#FACC15"; border.color: "#0F172A"; border.width: 1
@@ -461,7 +787,6 @@ Window {
                 }
             }
 
-            // Endpoint handles for selected line / arrow
             Item {
                 visible: modelData.selected && (modelData.kind === "line" || modelData.kind === "arrow")
                 Rectangle {
@@ -479,16 +804,66 @@ Window {
         }
     }
 
-    // Live structured shape placement preview
+    // Live shape placement & cable-pull preview
     Canvas {
         id: liveShapeCanvas
         anchors.fill: parent
         z: 9998
-        visible: overlayWindow.isPlacingShape
+        visible: overlayWindow.isPlacingShape || overlayWindow.isPullingCable || overlayWindow.isMarqueeSelecting || overlayWindow.isLassoSelecting
 
         onPaint: {
             var ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
+
+            if (overlayWindow.isLassoSelecting) {
+                var lpts = overlayWindow.lassoPoints
+                if (lpts && lpts.length >= 2) {
+                    ctx.save()
+                    ctx.fillStyle = "rgba(56, 189, 248, 0.14)"
+                    ctx.strokeStyle = "#38BDF8"
+                    ctx.lineWidth = 1.5
+                    ctx.setLineDash([5, 4])
+                    ctx.beginPath()
+                    ctx.moveTo(lpts[0][0], lpts[0][1])
+                    for (var li = 1; li < lpts.length; li++) {
+                        ctx.lineTo(lpts[li][0], lpts[li][1])
+                    }
+                    ctx.closePath()
+                    ctx.fill()
+                    ctx.stroke()
+                    ctx.restore()
+                }
+                return
+            }
+            if (overlayWindow.isMarqueeSelecting) {
+                var mx = Math.min(overlayWindow.marqueeStartX, overlayWindow.marqueeCurX)
+                var my = Math.min(overlayWindow.marqueeStartY, overlayWindow.marqueeCurY)
+                var mw = Math.abs(overlayWindow.marqueeCurX - overlayWindow.marqueeStartX)
+                var mh = Math.abs(overlayWindow.marqueeCurY - overlayWindow.marqueeStartY)
+                ctx.save()
+                ctx.fillStyle = "rgba(56, 189, 248, 0.14)"
+                ctx.strokeStyle = "#38BDF8"
+                ctx.lineWidth = 1.5
+                ctx.setLineDash([5, 4])
+                ctx.fillRect(mx, my, mw, mh)
+                ctx.strokeRect(mx, my, mw, mh)
+                ctx.restore()
+                return
+            }
+
+            if (overlayWindow.isPullingCable) {
+                ctx.save()
+                ctx.lineWidth = 2.5
+                ctx.strokeStyle = "#FACC15"
+                if (overlayWindow.pullDashed) ctx.setLineDash([7, 6])
+                ctx.beginPath()
+                ctx.moveTo(overlayWindow.pullFixedX, overlayWindow.pullFixedY)
+                ctx.lineTo(overlayWindow.pullCurX, overlayWindow.pullCurY)
+                ctx.stroke()
+                ctx.restore()
+                return
+            }
+
             if (!overlayWindow.isPlacingShape) return
 
             var x1 = overlayWindow.shapeStartX
@@ -500,7 +875,7 @@ Window {
             ctx.save()
             ctx.lineWidth = 2.5
             ctx.strokeStyle = "#38BDF8"
-            ctx.setLineDash([6, 4])
+            ctx.setLineDash(tool === "dotted" ? [7, 6] : [6, 4])
 
             if (tool === "rectangle") {
                 ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
@@ -508,7 +883,7 @@ Window {
                 ctx.beginPath()
                 ctx.ellipse(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1))
                 ctx.stroke()
-            } else if (tool === "line" || tool === "arrow") {
+            } else if (tool === "line" || tool === "arrow" || tool === "dotted") {
                 ctx.beginPath()
                 ctx.moveTo(x1, y1)
                 ctx.lineTo(x2, y2)
@@ -518,7 +893,6 @@ Window {
         }
     }
 
-    // Incremental live freehand stroke preview
     Canvas {
         id: liveStrokeCanvas
         anchors.fill: parent
@@ -553,4 +927,3 @@ Window {
         }
     }
 }
-

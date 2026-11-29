@@ -12,9 +12,11 @@ class PointerState(str, Enum):
     RESIZING = "resizing"
     ROTATING = "rotating"
     EDITING_ENDPOINT = "editing_endpoint"
+    DISCONNECTING_CONNECTOR = "disconnecting_connector"
 
 
-SHAPE_TOOLS = {"rectangle", "ellipse", "line", "arrow"}
+SHAPE_TOOLS = {"rectangle", "ellipse", "line", "arrow", "dotted"}
+CONNECTOR_TOOLS = {"line", "arrow", "dotted"}
 ALL_TOOLS = {"select", "freehand", "passthrough"} | SHAPE_TOOLS
 
 
@@ -57,7 +59,8 @@ class InteractionStateMachine:
             PointerState.RESIZING,
             PointerState.ROTATING,
             PointerState.EDITING_ENDPOINT,
-        } and self._active_tool != "select":
+            PointerState.DISCONNECTING_CONNECTOR,
+        } and self._active_tool == "passthrough":
             return False
         self._pointer_state = target_state
         return True

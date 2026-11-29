@@ -4,7 +4,7 @@ from typing import Optional
 
 from PySide6.QtCore import Property, QObject, Signal
 
-from src.scene.interaction import SHAPE_TOOLS
+from src.scene.interaction import CONNECTOR_TOOLS, SHAPE_TOOLS
 
 
 class AppState(QObject):
@@ -12,7 +12,11 @@ class AppState(QObject):
 
     interactionModeChanged = Signal()
     activeToolChanged = Signal()
+    lassoSelectModeChanged = Signal()
+    selectConnectorsInMarqueeChanged = Signal()
     overlayVisibleChanged = Signal()
+    backgroundChanged = Signal()
+    shapeStyleChanged = Signal()
     selectionChanged = Signal()
     historyChanged = Signal()
     statusMessageChanged = Signal()
@@ -20,19 +24,32 @@ class AppState(QObject):
     perfSummaryChanged = Signal()
     monitorSummaryChanged = Signal()
 
-    def __init__(self, default_mode: str = "select", parent: Optional[QObject] = None) -> None:
+    def __init__(self, default_mode: str = "passthrough", parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._interaction_mode = default_mode
         self._active_tool = default_mode
+        self._lasso_select_mode = False
+        self._select_connectors_in_marquee = False
         self._overlay_visible = True
+        self._background_enabled = False
+        self._background_color = "#1E293B"
+        self._background_opacity = 0.90
+        self._shape_color = "#38BDF8"
+        self._randomize_shape_color = True
         self._selected_node_id = ""
+        self._selected_connector_id = ""
         self._selected_node_label = "None"
         self._selected_count = 0
         self._can_undo = False
         self._can_redo = False
-        self._status_message = (
-            "Selection mode: click/drag shapes to move, Shift+click for multi-select."
-        )
+        if default_mode == "passthrough":
+            self._status_message = (
+                "Pass-through active: clicks go to desktop apps; use Select or Draw in composer."
+            )
+        else:
+            self._status_message = (
+                "Selection mode: click/drag shapes, Ctrl+click multi-select, Ctrl+drag marquee."
+            )
         self._graphics_backend = "Detecting..."
         self._perf_summary = "0.0 FPS · 0.0 ms"
         self._monitor_summary = "1 display"
@@ -49,9 +66,9 @@ class AppState(QObject):
     def isFreehand(self) -> bool:
         return self._interaction_mode == "freehand"
 
-    @Property(bool, notify=interactionModeChanged)
+    @Property(bool, notify=activeToolChanged)
     def isSelectMode(self) -> bool:
-        return self._interaction_mode == "select"
+        return self._active_tool == "select" and self._interaction_mode != "passthrough"
 
     @Property(str, notify=activeToolChanged)
     def activeTool(self) -> str:
@@ -61,13 +78,53 @@ class AppState(QObject):
     def isShapeTool(self) -> bool:
         return self._active_tool in SHAPE_TOOLS
 
+    @Property(bool, notify=activeToolChanged)
+    def isConnectorTool(self) -> bool:
+        return self._active_tool in CONNECTOR_TOOLS
+
+    @Property(bool, notify=lassoSelectModeChanged)
+    def lassoSelectMode(self) -> bool:
+        return self._lasso_select_mode
+
+    @Property(bool, notify=selectConnectorsInMarqueeChanged)
+    def selectConnectorsInMarquee(self) -> bool:
+        return self._select_connectors_in_marquee
+
     @Property(bool, notify=overlayVisibleChanged)
     def overlayVisible(self) -> bool:
         return self._overlay_visible
 
+    @Property(bool, notify=backgroundChanged)
+    def backgroundEnabled(self) -> bool:
+        return self._background_enabled
+
+    @Property(str, notify=backgroundChanged)
+    def backgroundColor(self) -> str:
+        return self._background_color
+
+    @Property(float, notify=backgroundChanged)
+    def backgroundOpacity(self) -> float:
+        return self._background_opacity
+
+    @Property(str, notify=shapeStyleChanged)
+    def shapeColor(self) -> str:
+        return self._shape_color
+
+    @Property(bool, notify=shapeStyleChanged)
+    def randomizeShapeColor(self) -> bool:
+        return self._randomize_shape_color
+
     @Property(str, notify=selectionChanged)
     def selectedNodeId(self) -> str:
         return self._selected_node_id
+
+    @Property(str, notify=selectionChanged)
+    def selectedConnectorId(self) -> str:
+        return self._selected_connector_id
+
+    @Property(bool, notify=selectionChanged)
+    def hasSelection(self) -> bool:
+        return self._selected_count > 0 or self._selected_connector_id != ""
 
     @Property(str, notify=selectionChanged)
     def selectedNodeLabel(self) -> str:
@@ -111,18 +168,62 @@ class AppState(QObject):
             self._active_tool = tool
             self.activeToolChanged.emit()
 
+    def set_lasso_select_mode(self, enabled: bool) -> None:
+        if enabled != self._lasso_select_mode:
+            self._lasso_select_mode = enabled
+            self.lassoSelectModeChanged.emit()
+
+    def set_select_connectors_in_marquee(self, enabled: bool) -> None:
+        if enabled != self._select_connectors_in_marquee:
+            self._select_connectors_in_marquee = enabled
+            self.selectConnectorsInMarqueeChanged.emit()
+
     def set_overlay_visible(self, visible: bool) -> None:
         if visible != self._overlay_visible:
             self._overlay_visible = visible
             self.overlayVisibleChanged.emit()
 
-    def set_selection(self, node_id: str, label: str, count: int = 0) -> None:
+    def set_background_enabled(self, enabled: bool) -> None:
+        if enabled != self._background_enabled:
+            self._background_enabled = enabled
+            self.backgroundChanged.emit()
+
+    def set_background_color(self, color: str) -> None:
+        if color and color != self._background_color:
+            self._background_color = color
+            self.backgroundChanged.emit()
+
+    def set_background_opacity(self, opacity: float) -> None:
+        clamped = max(0.05, min(1.0, float(opacity)))
+        if abs(clamped - self._background_opacity) > 1e-4:
+            self._background_opacity = clamped
+            self.backgroundChanged.emit()
+
+    def set_shape_color(self, color: str) -> None:
+        if color and color != self._shape_color:
+            self._shape_color = color
+            self.shapeStyleChanged.emit()
+
+    def set_randomize_shape_color(self, enabled: bool) -> None:
+        if enabled != self._randomize_shape_color:
+            self._randomize_shape_color = enabled
+            self.shapeStyleChanged.emit()
+
+    def set_selection(
+        self,
+        node_id: str,
+        label: str,
+        count: int = 0,
+        connector_id: str = "",
+    ) -> None:
         if (
             node_id != self._selected_node_id
             or label != self._selected_node_label
             or count != self._selected_count
+            or connector_id != self._selected_connector_id
         ):
             self._selected_node_id = node_id
+            self._selected_connector_id = connector_id
             self._selected_node_label = label
             self._selected_count = count
             self.selectionChanged.emit()

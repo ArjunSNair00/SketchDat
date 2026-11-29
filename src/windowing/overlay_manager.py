@@ -45,6 +45,45 @@ class OverlayManager(QObject):
         stack_overlay_below_composer(self._overlay_window, self._composer_window)
 
     @Slot(bool)
+    def setBackgroundEnabled(self, enabled: bool) -> None:
+        self._state.set_background_enabled(enabled)
+        self._state.set_status_message(
+            f"Canvas background enabled ({self._state.backgroundColor}, {int(self._state.backgroundOpacity * 100)}%)."
+            if enabled
+            else "Canvas background set to transparent."
+        )
+        logger.info("Background enabled=%s", enabled)
+
+    @Slot(str)
+    def setBackgroundColor(self, color: str) -> None:
+        self._state.set_background_color(color)
+        if not self._state.backgroundEnabled:
+            self._state.set_background_enabled(True)
+        self._state.set_status_message(f"Background color set to {color}.")
+        logger.info("Background color=%s", color)
+
+    @Slot(float)
+    def setBackgroundOpacity(self, opacity: float) -> None:
+        self._state.set_background_opacity(opacity)
+        if not self._state.backgroundEnabled:
+            self._state.set_background_enabled(True)
+        self._state.set_status_message(
+            f"Background opacity: {int(self._state.backgroundOpacity * 100)}%."
+        )
+
+    @Slot(str)
+    def setShapeColor(self, color: str) -> None:
+        self._state.set_shape_color(color)
+        self._state.set_status_message(f"Shape color set to {color}.")
+
+    @Slot(bool)
+    def setRandomizeShapeColor(self, enabled: bool) -> None:
+        self._state.set_randomize_shape_color(enabled)
+        self._state.set_status_message(
+            "Randomize shape colors enabled." if enabled else f"Fixed shape color: {self._state.shapeColor}."
+        )
+
+    @Slot(bool)
     def setOverlayVisible(self, visible: bool) -> None:
         if visible == self._state.overlayVisible:
             return
@@ -59,6 +98,30 @@ class OverlayManager(QObject):
     def toggleOverlayVisibility(self) -> None:
         self.setOverlayVisible(not self._state.overlayVisible)
 
+
+    @Slot(bool)
+    def setSelectConnectorsInMarquee(self, enabled: bool) -> None:
+        self._state.set_select_connectors_in_marquee(enabled)
+        self._state.set_status_message(
+            "Marquee now includes lines, arrows, and connectors."
+            if enabled
+            else "Marquee excludes lines, arrows, and connectors."
+        )
+
+    @Slot(bool)
+    def setLassoSelectMode(self, enabled: bool) -> None:
+        self._state.set_lasso_select_mode(enabled)
+        if enabled and self._state.activeTool != "select":
+            self.selectTool("select")
+        elif enabled:
+            self._state.set_status_message(
+                "Lasso marquee active: drag a loop to select, Shift+drag to add."
+            )
+        else:
+            self._state.set_status_message(
+                "Selection mode: click/drag shapes, Ctrl+click multi-select, Ctrl+drag marquee."
+            )
+
     @Slot(str)
     def selectTool(self, tool_name: str) -> None:
         normalized = tool_name.strip().lower()
@@ -69,14 +132,11 @@ class OverlayManager(QObject):
 
         if normalized in SHAPE_TOOLS:
             self._state.set_active_tool(normalized)
-            if self._state.isPassThrough:
-                self._state.set_interaction_mode("select")
-                self.apply_window_state()
-            elif self._state.interactionMode != "select":
+            if self._state.isPassThrough or self._state.interactionMode != "select":
                 self._state.set_interaction_mode("select")
                 self.apply_window_state()
             self._state.set_status_message(
-                f"{normalized.capitalize()} tool: click or drag on the overlay to place."
+                f"{normalized.capitalize()} tool: drag to draw/connect, click shape to select, Shift+drag to move."
             )
             logger.info("Toolbar shape tool selected: %s", normalized)
             return
@@ -100,7 +160,11 @@ class OverlayManager(QObject):
             self._state.set_status_message(
                 "Freehand mode: drag anywhere on the overlay to draw a smooth stroke."
             )
+        elif self._state.lassoSelectMode:
+            self._state.set_status_message(
+                "Lasso marquee active: drag a loop to select, Shift+drag to add."
+            )
         else:
             self._state.set_status_message(
-                "Selection mode: click/drag shapes to move, Shift+click for multi-select."
+                "Selection mode: click/drag shapes, Ctrl+click multi-select, Ctrl+drag marquee."
             )

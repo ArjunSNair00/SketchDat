@@ -10,7 +10,7 @@ class AppConfig:
 
     app_name: str = "Desktop Overlay Drawing Assistant"
     log_level: str = os.environ.get("DODA_LOG_LEVEL", "INFO")
-    default_mode: str = "select"
+    default_mode: str = "passthrough"
     overlay_visible_on_start: bool = True
     composer_max_width: int = 1060
     composer_min_width: int = 720

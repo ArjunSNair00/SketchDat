@@ -9,7 +9,7 @@ class ConfigAndLoggingTests(unittest.TestCase):
     def test_default_app_config(self) -> None:
         cfg = AppConfig()
         self.assertEqual(cfg.app_name, "Desktop Overlay Drawing Assistant")
-        self.assertEqual(cfg.default_mode, "select")
+        self.assertEqual(cfg.default_mode, "passthrough")
         self.assertTrue(cfg.overlay_visible_on_start)
 
     def test_structured_logging_setup(self) -> None:

@@ -172,5 +172,39 @@ class SceneEngineTests(unittest.TestCase):
         self.assertEqual(set(restored.connectors.keys()), set(doc.connectors.keys()))
 
 
+
+    def test_custom_freehand_side_center_snapping_and_cable_pull_hit_test(self) -> None:
+        from src.scene.connectors import hit_test_connector, hit_test_connector_endpoint
+
+        doc = SceneDocument()
+        custom = SceneNode(
+            id="free-1",
+            type=NodeType.FREEHAND,
+            x=0,
+            y=0,
+            width=100,
+            height=100,
+            points=[(10, 50), (50, 10), (90, 50), (50, 90), (10, 50)],
+        )
+        box = SceneNode(id="box-2", type=NodeType.RECTANGLE, x=200, y=0, width=100, height=100)
+        apply_operation(doc, CreateNodeOp(node=custom))
+        apply_operation(doc, CreateNodeOp(node=box))
+        apply_operation(
+            doc,
+            CreateConnectorOp(
+                connector=Connector(id="c-custom", source_id="free-1", target_id="box-2", dashed=True)
+            ),
+        )
+        resolved = resolve_scene_layout(doc)
+        geom = resolve_connector_geometry(doc.connectors["c-custom"], resolved, nodes_map=doc.nodes)
+        self.assertIsNotNone(geom)
+        self.assertTrue(geom.dashed)
+        # Snapped onto custom diamond's right vertex (90, 50) and box's left side-center (200, 50)
+        self.assertEqual(geom.points[0], (90.0, 50.0))
+        self.assertEqual(geom.points[-1], (200.0, 50.0))
+        self.assertTrue(hit_test_connector(geom, 145.0, 50.0))
+        self.assertEqual(hit_test_connector_endpoint(geom, 90.0, 50.0), "source")
+        self.assertEqual(hit_test_connector_endpoint(geom, 200.0, 50.0), "target")
+
 if __name__ == "__main__":
     unittest.main()

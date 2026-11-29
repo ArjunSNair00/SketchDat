@@ -64,6 +64,7 @@ class Style(BaseModel):
     stroke_color: str = "#38BDF8"
     stroke_width: float = 3.0
     opacity: float = 1.0
+    dashed: bool = False
     font_size: float = 16.0
     font_family: str = "Segoe UI"
     text_color: str = "#F8FAFC"
@@ -159,6 +160,7 @@ class Connector(BaseModel):
     target_id: str
     connector_style: ConnectorStyle = ConnectorStyle.STRAIGHT
     arrowhead: bool = True
+    dashed: bool = False
     stroke_color: str = "#94A3B8"
     stroke_width: float = 2.5
     opacity: float = 1.0
@@ -204,6 +206,8 @@ class SceneDocument(BaseModel):
     connectors: dict[str, Connector] = Field(default_factory=dict)
     selected_node_id: Optional[str] = None
     selected_node_ids: list[str] = Field(default_factory=list)
+    selected_connector_id: Optional[str] = None
+    selected_connector_ids: list[str] = Field(default_factory=list)
 
     def get_layer(self, layer_id: str) -> Optional[Layer]:
         for layer in self.layers:
@@ -216,10 +220,28 @@ class SceneDocument(BaseModel):
             return None
         return self.nodes.get(node_id)
 
-    def set_selection(self, node_ids: list[str]) -> None:
+    def set_selection(self, node_ids: list[str], keep_connectors: bool = False) -> None:
         valid = [nid for nid in node_ids if nid in self.nodes]
         self.selected_node_ids = valid
         self.selected_node_id = valid[0] if valid else None
+        if valid and not keep_connectors:
+            self.selected_connector_id = None
+            self.selected_connector_ids = []
+
+    def set_connector_selection(self, connector_id: Optional[str]) -> None:
+        if connector_id and connector_id in self.connectors:
+            self.selected_connector_id = connector_id
+            self.selected_connector_ids = [connector_id]
+            self.selected_node_ids = []
+            self.selected_node_id = None
+        else:
+            self.selected_connector_id = None
+            self.selected_connector_ids = []
+
+    def set_connector_selections(self, connector_ids: list[str]) -> None:
+        valid = [cid for cid in connector_ids if cid in self.connectors]
+        self.selected_connector_ids = valid
+        self.selected_connector_id = valid[0] if valid else None
 
     def next_z_index(self) -> int:
         if not self.nodes:

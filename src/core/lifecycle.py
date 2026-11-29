@@ -98,7 +98,10 @@ class ApplicationLifecycle:
             overlay_window.frameSwapped.connect(perf_monitor.on_frame_swapped)
 
         if isinstance(overlay_window, QWindow) and isinstance(composer_window, QWindow):
-            display_manager.layoutUpdated.connect(lambda *_: overlay_manager.ensure_z_order())
+            def _on_layout(v_geom, _c_geom):
+                scene_controller.set_overlay_bounds(float(v_geom.width()), float(v_geom.height()))
+                overlay_manager.ensure_z_order()
+            display_manager.layoutUpdated.connect(_on_layout)
             display_manager.bind_windows(overlay_window, composer_window)
             overlay_manager.bind_windows(overlay_window, composer_window)
 
