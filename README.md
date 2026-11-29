@@ -9,9 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="https://shields.io" alt="Platform Windows" />
-  <img src="https://shields.io" alt="Version 0.8.5" />
-  <img src="https://shields.io" alt="GPU Accelerated" />
+ <img src="https://img.shields.io/badge/Platform-Windows-0078D6?logo=windows&logoColor=white" />
+  <img src="https://img.shields.io/badge/Version-0.8.5-blue" />
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" />
+  <img src="https://img.shields.io/badge/Framework-PySide6-41CD52?logo=qt&logoColor=white" />
+  <img src="https://img.shields.io/badge/Rendering-GPU%20Accelerated-brightgreen" />
+  <img src="https://img.shields.io/badge/License-MIT-yellow.svg" />
 </p>
 
 
